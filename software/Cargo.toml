@@ -1,0 +1,14 @@
+[package]
+name = "leckerli"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8.6"
+clap = { version = "4.5.48", features = ["derive"] }
+include_dir = "0.7.4"
+rppal = "0.22.1"
+serde = { version = "1.0.228", features = ["derive"] }
+tokio = { version = "1.47.1", features = ["macros"] }
+tracing = "0.1.41"
+tracing-subscriber = { version = "0.3.20", features = ["fmt", "env-filter"] }

@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Leckerli</title>
+</head>
+
+<body>
+    <h1>Leckerli</h1>
+
+    <div>
+        <iframe src="http://leckerli.local:8889/cam" scrolling="no" allow="autoplay"></iframe>
+    </div>
+
+    <form id="dispense">
+        <button type="submit">Dispense</button>
+    </form>
+
+    <script>
+        document.getElementById('dispense').addEventListener('submit', function (event) {
+            event.preventDefault(); // prevent the form from reloading the page
+
+            fetch("/control/dispense", {
+                method: 'POST',
+            })
+                .then(result => {
+                    console.log('Success:', result);
+                    alert('Treat dispensed!');
+                })
+                .catch(error => {
+                    console.error('Error:', error);
+                    alert('Submission failed.');
+                });
+        });
+    </script>
+
+
+</body>
+
+<style>
+    body {
+        font: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+    }
+
+    #dispense button {
+        font-size: 150%;
+        padding: 1.1em 1.6em;
+        margin-top: 1em;
+        background-color: #4CAF50;
+        border: none;
+        color: white;
+        cursor: pointer;
+        border-radius: 100px;
+    }
+
+    #dispense button:hover {
+        background-color: #32cd32;
+    }
+</style>
+
+</html>
