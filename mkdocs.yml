@@ -1,0 +1,59 @@
+site_name: Leckerli
+site_description: Documentation for Gleibo
+repo_url: https://github.com/lsg551/leckerli
+edit_uri: tree/main/docs
+copyright: Copyright &copy; 2024 - 2025 lsg551
+
+theme:
+  name: material
+  features:
+    - search.suggest
+    - navigation.sections
+    - navigation.path
+    - navigation.indexes
+    - navigation.instant
+    - search.highlight
+    - content.code.copy
+  palette:
+
+    # Palette toggle for light mode
+    - scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+
+    # Palette toggle for dark mode
+    - scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - abbr
+  - admonition
+  - footnotes
+  - pymdownx.details
+  - pymdownx.superfences
+  - footnotes
+  - pymdownx.arithmatex:
+      generic: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - pymdownx.tabbed:
+      alternate_style: true
+
+plugins:
+  - search
+  - git-revision-date-localized:
+      enable_creation_date: true
+
+extra:
+  generator: false
+
+extra_javascript:
+  - javascripts/katex.js
+  - https://unpkg.com/katex@0/dist/katex.min.js
+  - https://unpkg.com/katex@0/dist/contrib/auto-render.min.js
+
+extra_css:
+  - https://unpkg.com/katex@0/dist/katex.min.css
