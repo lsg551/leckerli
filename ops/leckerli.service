@@ -1,0 +1,13 @@
+[Unit]
+Description=Leckerli
+After=network.target
+
+[Service]
+ExecStart=leckerli serve
+Restart=always
+RestartSec=5
+# User=leckerli
+# Environment=ENV_VAR=value
+
+[Install]
+WantedBy=multi-user.target
