@@ -1,0 +1,97 @@
+#!/bin/bash
+
+
+LENGTH=80
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+NC='\033[0m'
+
+# pad spaces so the line reaches LENGTH
+# Args:
+#   $1 (int) - number of characters already used; prints (LENGTH - $1 - len(text)) spaces
+#   $2..$N (str) - text to print before padding; all remaining args are joined with spaces
+pad() {
+    used=$1
+    shift
+    text="$*"
+    # print the text first
+    printf '%s' "$text"
+    # then pad the remaining spaces up to LENGTH
+    offset=$((LENGTH - used - ${#text}))
+    [ "$offset" -lt 0 ] && offset=0
+    printf '%*s' "$offset" ''
+}
+
+OS() {
+    if command -v lsb_release >/dev/null 2>&1; then
+        lsb_release -d | awk -F"\t" '{print $2}'
+    else
+        echo "Unknown OS"
+    fi
+}
+
+IP() {
+    if command -v hostname >/dev/null 2>&1; then
+        hostname -I 2>/dev/null | awk '{print $1}'
+    else
+        echo "Unknown IP"
+    fi
+}
+
+online() {
+    echo "${GREEN}●${NC}"
+}
+
+offline() {
+    echo "${RED}○${NC}"
+}
+
+check_leckerli() {
+    if systemctl is-active leckerli >/dev/null 2>&1; then
+        online
+    else
+        offline
+    fi
+}
+
+check_mediamtx() {
+    if systemctl is-active mediamtx >/dev/null 2>&1; then
+        online
+    else
+        offline
+    fi
+}
+
+
+echo "<*>--------------------------------------------------------------------------<*>"
+cat <<'EOF'
+ |                                                                            | 
+ |                      _              _             _ _                      |
+ |                     | |    ___  ___| | _____ _ __| (_)                     |
+ |                     | |   / _ \/ __| |/ / _ \ '__| | |                     |
+ |                     | |__|  __/ (__|   <  __/ |  | | |                     |
+ |                     |_____\___|\___|_|\_\___|_|  |_|_|                     |
+ |                                                                            |
+ |                                                                            | 
+EOF
+echo " |                                                                            | "
+echo " |            User:  $(pad 23 $(whoami))| "
+echo " |        Hostname:  $(pad 23 $(hostname))| "
+echo " |              IP:  $(pad 23 $(IP))| "
+echo " |              OS:  $(pad 23 $(OS))| "
+echo " |                                                                            | "
+echo -e " |        leckerli:  $(pad 6 $(check_leckerli))| "
+echo -e " |        mediamtx:  $(pad 6 $(check_mediamtx))| "
+echo " |                                                                            | "
+echo " |                                                                            | "
+if systemctl is-active leckerli >/dev/null 2>&1; then
+    echo " |       Leckerli is running. Visit the web interface from any device:        | "
+    echo " |                                                                            | "
+    echo -e " |${GREEN}                        >>> http://leckerli.local <<<                       ${NC}| "
+    echo " |                                                                            | "
+    echo " |                                                                            | "
+    echo " |                                                                            | "
+fi
+echo " |                  Docs: https://github.com/lsg551/leckerli                  | "
+echo " |                                                                            | "
+echo "<*>--------------------------------------------------------------------------<*>"
