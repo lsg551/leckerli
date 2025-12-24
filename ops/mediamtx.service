@@ -3,7 +3,7 @@ Description=MediaMTX
 After=network.target
 
 [Service]
-ExecStart=mediamttx
+ExecStart=mediamtx
 Restart=always
 RestartSec=5
 
