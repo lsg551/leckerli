@@ -2,15 +2,10 @@
 Description=MediaMTX
 After=network.target
 
-# TODO: prefer XDG_CONFIG_HOME,
-# but it does not seem to be set on Raspberry Pi OS
-
 [Service]
-ExecStart=mediamttx ~/.config/mediamtx/mediamtx.yml
+ExecStart=mediamttx
 Restart=always
 RestartSec=5
-# User=leckerli
-# Environment=ENV_VAR=value
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

@@ -6,8 +6,6 @@ After=network.target
 ExecStart=leckerli serve
 Restart=always
 RestartSec=5
-# User=leckerli
-# Environment=ENV_VAR=value
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target
