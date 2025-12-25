@@ -53,7 +53,7 @@ jobs:
         uses: actions/upload-artifact@v6
         with:
           name: leckerli-${{ matrix.os }}_${{ matrix.arch }}
-          path: target/${{ matrix.target }}/release/leckerli
+          path: software/target/${{ matrix.target }}/release/leckerli
 
 
       
