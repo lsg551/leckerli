@@ -1,12 +1,10 @@
 use rppal::pwm::{Channel, Pwm};
 use std::time;
 
-//
-
 const HERTZ: f64 = 50.0;
-const MIN_PERIOD: time::Duration = time::Duration::from_micros(1000); // 1ms
-const HALT_PERIOD: time::Duration = time::Duration::from_micros(1500); // 1.5ms
-const MAX_PERIOD: time::Duration = time::Duration::from_micros(2000); // 2
+// const MIN_PERIOD: time::Duration = time::Duration::from_micros(1000); // 1ms
+// const HALT_PERIOD: time::Duration = time::Duration::from_micros(1500); // 1.5ms
+// const MAX_PERIOD: time::Duration = time::Duration::from_micros(2000); // 2
 
 /// Maps speed [-1.0, 1.0] to duty cycle.
 /// - -1 => full counter-clockwise
@@ -34,5 +32,5 @@ pub fn rotate(speed: f32, duration: time::Duration) {
     .unwrap();
 
     std::thread::sleep(duration);
-    pwm.disable();
+    let _ = pwm.disable();
 }

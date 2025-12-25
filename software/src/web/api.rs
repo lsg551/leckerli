@@ -1,14 +1,13 @@
-use std::time::{self, Duration};
+use std::time::{self};
 
-use crate::{hardware::servo, web::api};
+use crate::hardware::servo;
 
 use super::ASSETS;
 use axum::{
-    Json, Router,
+    Router,
     http::StatusCode,
     routing::{get, post},
 };
-use serde::{Deserialize, Serialize};
 
 #[tokio::main(flavor = "current_thread")]
 pub async fn run() {
@@ -20,11 +19,6 @@ pub async fn run() {
 
     let listener = tokio::net::TcpListener::bind("0.0.0.0:80").await.unwrap();
     axum::serve(listener, app).await.unwrap();
-}
-
-// basic handler that responds with a static string
-async fn root() -> &'static str {
-    "Hello, World!"
 }
 
 // serve index.html at "/"
@@ -48,7 +42,7 @@ async fn dispense() -> (StatusCode, String) {
     std::thread::spawn(|| {
         print!("Dispensing...");
         servo::rotate(1.0, time::Duration::from_secs(2));
-        print!(" ✔\n");
+        println!(" ✔");
     });
 
     (StatusCode::OK, "Dispensing started".to_string())
