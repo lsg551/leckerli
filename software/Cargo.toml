@@ -12,3 +12,9 @@ serde = { version = "1.0.228", features = ["derive"] }
 tokio = { version = "1.47.1", features = ["macros"] }
 tracing = "0.1.41"
 tracing-subscriber = { version = "0.3.20", features = ["fmt", "env-filter"] }
+
+[profile.release]
+opt-level = 3
+
+[profile.dev]
+opt-level = 1
