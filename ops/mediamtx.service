@@ -7,5 +7,9 @@ ExecStart=mediamtx
 Restart=always
 RestartSec=5
 
+RemainAfterExit=yes
+MemoryMax=400M
+MemoryHigh=350M
+
 [Install]
 WantedBy=default.target
