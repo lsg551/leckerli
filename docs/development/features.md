@@ -9,7 +9,7 @@ These features are already supported today by Leckerli:
 
 There are several more features I would like to implement in the future:
 
-- [ ] Live MediaMTX configuration (i.e., no restart required)
+- [ ] Live camera configuration (i.e., no restart required)
 - [ ] Automated recording of interactions with a download option / gallery
 - [ ] Support clustering of multiple Leckerli instances
 - [ ] OTA updates

@@ -1,5 +1,3 @@
 # Software
 
-
-- MediaMTX → for camera streaming
-- Leckerli CLI → for everything else
+- Leckerli CLI → camera streaming, web interface and dispense control

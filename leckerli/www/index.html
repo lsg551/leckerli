@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Leckerli</title>
+</head>
+
+<body>
+    <h1>Leckerli</h1>
+
+    <div class="stream">
+        <img id="stream" src="/video" alt="Camera stream">
+        <div id="placeholder">Connecting to camera&hellip;</div>
+    </div>
+
+    <form id="dispense">
+        <button type="submit">Dispense</button>
+    </form>
+
+    <script>
+        const stream = document.getElementById('stream');
+        const placeholder = document.getElementById('placeholder');
+
+        // The stream is an MJPEG response; the img's load event fires once the
+        // first frame has been decoded.
+        stream.addEventListener('load', () => {
+            placeholder.hidden = true;
+        });
+
+        stream.addEventListener('error', () => {
+            placeholder.hidden = false;
+            placeholder.textContent = 'Camera unavailable';
+        });
+
+        document.getElementById('dispense').addEventListener('submit', function (event) {
+            event.preventDefault(); // prevent the form from reloading the page
+
+            fetch("/api/dispense", {
+                method: 'POST',
+            })
+                .then(result => {
+                    console.log('Success:', result);
+                    alert('Treat dispensed!');
+                })
+                .catch(error => {
+                    console.error('Error:', error);
+                    alert('Submission failed.');
+                });
+        });
+    </script>
+</body>
+
+<style>
+    body {
+        font: Arial, sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+    }
+
+    .stream {
+        position: relative;
+        width: 640px;
+        max-width: 100%;
+    }
+
+    #stream {
+        width: 100%;
+        display: block;
+    }
+
+    #placeholder {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #eeeeee;
+        color: #555555;
+    }
+
+    #placeholder[hidden] {
+        display: none;
+    }
+
+    #dispense button {
+        font-size: 150%;
+        padding: 1.1em 1.6em;
+        margin-top: 1em;
+        background-color: #4CAF50;
+        border: none;
+        color: white;
+        cursor: pointer;
+        border-radius: 100px;
+    }
+
+    #dispense button:hover {
+        background-color: #32cd32;
+    }
+</style>
+
+</html>

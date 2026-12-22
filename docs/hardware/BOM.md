@@ -34,7 +34,7 @@
 All together, this should not consume more than a 1 kg roll of filament. PLA is
 perfectly fine for this project.
 
-[^1]: MediaMTX sets a few [requirements for Raspberry Pi cameras](https://mediamtx.org/docs/usage/publish#raspberry-pi-cameras). My cheap knock-off camera worked perfectly fine though.
+[^1]: Raspberry Pi OS has a few [requirements for camera modules](https://www.raspberrypi.com/documentation/accessories/camera.html). My cheap knock-off camera worked perfectly fine though.
 [^2]: Simply search for "Power to Micro-USB cable". This fill yield standard
       micro-USB cables, but with one end cut off, exposing the red and black
       wires. For why this is needed, see the [Powering the Raspberry Pi](assembly.md#raspberry-pi)

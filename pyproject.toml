@@ -1,0 +1,119 @@
+[project]
+name = "leckerli"
+description = "A treat dispenser for pets with an integrated camera stream."
+readme = "README.md"
+requires-python = ">=3.12"
+dynamic = ["version"]
+dependencies = [
+  "gpiozero>=2.0.1",
+  "structlog>=24.1.0",
+  # picamera2 is provided by Raspberry Pi OS via `apt install python3-picamera2`
+  # (pip resolution pulls python-prctl, which needs libcap headers). Install it
+  # with apt and run from a venv created with --system-site-packages.
+  # "picamera2; platform_system == 'Linux' and platform_machine in 'armv7l aarch64'",
+]
+
+[project.scripts]
+leckerli = "leckerli.main:main"
+
+[tool.uv]
+package = true
+
+[build-system]
+requires = ["setuptools>=77", "setuptools-scm>=8"]
+build-backend = "setuptools.build_meta"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.2",
+    "ty>=0.0.91",
+]
+
+[tool.setuptools.packages.find]
+include = ["leckerli*"]
+
+[tool.setuptools.package-data]
+"leckerli.www" = ["*.html"]
+"leckerli.data" = ["*.service"]
+
+# The version is derived from git tags (`git tag v0.1.0`); there is no static
+# version field. `fallback_version` keeps builds working outside a git checkout.
+[tool.setuptools_scm]
+fallback_version = "0.0.0"
+local_scheme = "no-local-version"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["docs", "build"]
+
+[tool.ruff.lint]
+select = [
+    "A",    # flake8-builtins
+    "ANN",  # flake8-annotations (types are mandatory)
+    "ARG",  # flake8-unused-arguments
+    "B",    # flake8-bugbear
+    "BLE",  # flake8-blind-except
+    "C4",   # flake8-comprehensions
+    "E",    # pycodestyle errors
+    "F",    # pyflakes
+    "I",    # isort
+    "LOG",  # flake8-logging
+    "N",    # pep8-naming
+    "PIE",  # flake8-pie
+    "PT",   # flake8-pytest-style
+    "RET",  # flake8-return
+    "RUF",  # ruff-specific
+    "SIM",  # flake8-simplify
+    "T20",  # flake8-print (use the logger instead)
+    "UP",   # pyupgrade
+    "W",    # pycodestyle warnings
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "ANN",  # annotations are noise in tests
+    "ARG",  # fakes implement protocols with unused arguments
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["leckerli"]
+
+[tool.ty]
+# see https://docs.astral.sh/ty/reference/configuration/
+
+[tool.ty.environment]
+python-version = "3.12"
+
+[tool.ty.analysis]
+allowed-unresolved-imports = ["picamera2", "picamera2.**"]
+# gpiozero ships no type information (no py.typed marker).
+replace-imports-with-any = ["gpiozero.**"]
+
+[tool.ty.src]
+exclude = ["build"]
+
+[tool.ty.rules]
+all = "error"
+
+[tool.ty.terminal]
+error-on-warning = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Coverage is opt-in (`make coverage`, the CI coverage job) so that the test
+# matrix does not depend on coverage.py supporting the newest Python.
+addopts = "--strict-markers --strict-config"
+
+[tool.coverage.run]
+source = ["leckerli"]
+branch = true
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+]

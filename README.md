@@ -7,9 +7,22 @@ the integrated web interface.
 
 ## Documentation
 
-
 To read more about use cases, features or building instructions,
 please refer to the [docs](https://lsg551.github.io/Leckerli).
+
+## Compilation
+
+```bash
+# dev machine
+git clone ...
+make build                       # -> dist/leckerli-0.1.0-py3-none-any.whl
+scp dist/leckerli-0.1.0-py3-none-any.whl pi@leckerli.local:~/
+
+# On the target (into the venv install.sh created, or any venv):
+ssh pi@leckerli.local
+/opt/leckerli/bin/pip install --force-reinstall ~/leckerli-0.1.0-py3-none-any.whl
+sudo systemctl restart leckerli
+```
 
 ## License
 

@@ -7,16 +7,16 @@ When you have a fresh Raspberry Pi OS (64-bit) installation, it should be
 enough to run the following command in your terminal:
 
 ```bash
-curl https://rawgit.com/lsg551/leckerli/main/install.sh | sudo bash -x
+curl https://raw.githubusercontent.com/[STR_e5dfbbd8]/leckerli/main/install.sh | sudo bash -x
 ```
 
-This should install everything + start all services in the background[^1].
+This should install everything + start the service in the background[^1].
 When everything went as planned, you should be able to access the web interface
-at [`http://leckerli.local`](http://leckerli.local) (or the IP address / mDNS
-name of your Raspberry Pi, _if_ you chose a different hostname).
+at [`http://leckerli.local:8000`](http://leckerli.local:8000) (or the IP address
+/ mDNS name of your Raspberry Pi, _if_ you chose a different hostname).
 
-[^1]: Actually, [`mediamtx`](https://github.com/bluenviron/mediamtx) and the
-    `leckerli` binary will be started as systemd services.
+[^1]: The [`leckerli`](https://github.com/[STR_e5dfbbd8]/leckerli) service will
+    be started as a systemd service and enabled on boot.
 
 ## Detailed Installation Instructions
 
@@ -104,13 +104,12 @@ ssh leckerli.local
 Now, you will want to run the installer script:
 
 ```bash
-curl https://rawgit.com/lsg551/leckerli/main/install.sh | sudo bash -x
+curl https://raw.githubusercontent.com/lsg551/leckerli/main/install.sh | sudo bash -x
 ```
 
-It will install necessary dependencies, fetch the correct binary, configure
-system and application settings, and start the services in the background as
-systemd service units (`mediamtx.service` and `leckerli.service`). Both will
-restart automatically on boot.
+It will install necessary dependencies, install the `leckerli` package and
+`picamera2`, enable PWM, and start the `leckerli.service` systemd unit. The
+service will restart automatically on boot.
 
 Note that the script must run as root (hence the `sudo`). This is required
 to install packages and configure system settings.
@@ -118,23 +117,21 @@ to install packages and configure system settings.
 ### 3. Verify the Installation
 
 When everything went as planned, you should be able to access the web interface
-at [`http://leckerli.local`](http://leckerli.local). Of course,
+at [`http://leckerli.local:8000`](http://leckerli.local:8000). Of course,
 `leckerli.local` will only work if you set the hostname to `leckerli` during
 the OS installation and your network supports mDNS. Otherwise, you will have to
 look up the IP address of your Raspberry Pi and use that instead.
 
 **Verify that both the video stream and the servo control are working.**
 
-If this does not work, first check if both services are running.
-From the commandline, you can check the status of the services. Both should be
-active (running).
+If this does not work, first check if the service is running. From the
+commandline, you can check its status. It should be active (running).
 
 ```bash
-systemctl status mediamtx.service
 systemctl status leckerli.service
 ```
 
-**If one of them is not running, something went wrong during the installation
+**If it is not running, something went wrong during the installation
 process, please open an issue on
 [GitHub](https://github.com/lsg551/leckerli/issues/new).**
 

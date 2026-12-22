@@ -1,0 +1,63 @@
+name: release
+
+on:
+  push:
+    # Only tag pushes: the wheel version is derived from the tag.
+    tags: ["v*"]
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+  artifact-metadata: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The version comes from git tags, so the full history and all tags
+          # have to be present.
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e # v10.3.2
+        with:
+          python-version: "3.12"
+
+      - name: Build the wheel
+        run: uv build --wheel
+
+      - name: Rename to a stable asset name
+        run: mv dist/*.whl dist/leckerli-py3-none-any.whl
+
+      - name: Attest the wheel
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/leckerli-py3-none-any.whl
+
+      - name: Determine the version
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+
+      - name: Create the draft release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          # The release stays a draft so it can be reviewed and extended before
+          # publishing.
+          draft: true
+          name: Release ${{ env.VERSION }}
+          prerelease: ${{ contains(env.VERSION, '-') }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: dist/leckerli-py3-none-any.whl
+
+      # GitHub prepends a custom body to the generated notes, so the attestation
+      # section is appended in a second pass.
+      - name: Append the attestation section
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3.0.3
+        with:
+          # MUST stay true: without it the action publishes the draft.
+          draft: true
+          append_body: true
+          body_path: .github/release-attestation.md

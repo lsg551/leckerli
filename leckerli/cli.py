@@ -1,0 +1,208 @@
+import argparse
+import importlib
+import os
+import sys
+from collections.abc import Callable
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, cast
+
+import structlog
+
+from . import __version__, service
+from . import logging as log_config
+from .lib.camera import Camera, FrameSource, Picamera2Source, StdinMjpegSource
+from .server.api import create_server
+
+log = structlog.get_logger(__name__)
+
+_DEFAULT_WWW_DIR = Path(__file__).resolve().parent / "www"
+_DEFAULT_IDLE_TIMEOUT = 15.0
+_DEFAULT_LOG_LEVEL = "info"
+_DEFAULT_LOG_FORMAT = "auto"
+
+# The CLI is the single source of truth for these options: each one can also be
+# set through the environment, but an explicit command line flag always wins.
+_ENV_OPTIONS: dict[str, tuple[str, Callable[[str], object]]] = {
+    "addr": ("LECKERLI_ADDR", str),
+    "port": ("LECKERLI_PORT", int),
+    "camera_idle_timeout": ("LECKERLI_CAMERA_IDLE_TIMEOUT", float),
+    "log_level": ("LECKERLI_LOG_LEVEL", str),
+    "log_format": ("LECKERLI_LOG_FORMAT", str),
+}
+_OPTION_FLAGS: dict[str, tuple[str, ...]] = {
+    "addr": ("-a", "--addr"),
+    "port": ("-p", "--port"),
+    "camera_idle_timeout": ("--camera-idle-timeout",),
+    "log_level": ("--log-level",),
+    "log_format": ("--log-format",),
+}
+
+
+def _gather_args(argv: list[str] | None = None) -> argparse.Namespace:
+    root = argparse.ArgumentParser(
+        prog="leckerli",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+    root.add_argument("--version", action="version", version=f"leckerli {__version__}")
+    subparsers = root.add_subparsers(dest="command", required=True)
+    parser = subparsers.add_parser(
+        "serve",
+        help="API and camera server",
+        description="This command starts the leckerli server ",
+        epilog="For details refer to https://github.com/lsg551/leckerli",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+    )
+
+    parser.add_argument(
+        "-a", "--addr", default="0.0.0.0", help="host address the server should bind to"
+    )
+    parser.add_argument(
+        "-p", "--port", type=int, default=8000, help="port the server is listening on"
+    )
+    camera_group = parser.add_mutually_exclusive_group()
+    camera_group.add_argument(
+        "-c",
+        "--camera",
+        action="store_true",
+        help="stream from the native camera (on demand)",
+    )
+    camera_group.add_argument(
+        "--camera-stdin",
+        action="store_true",
+        help="read an MJPEG stream from stdin (debugging)",
+    )
+    parser.add_argument(
+        "--camera-idle-timeout",
+        type=float,
+        default=_DEFAULT_IDLE_TIMEOUT,
+        metavar="SECONDS",
+        help="stop the camera when no client is watching for this long",
+    )
+    parser.add_argument(
+        "-d",
+        "--www",
+        type=Path,
+        metavar="DIR",
+        default=_DEFAULT_WWW_DIR,
+        help="directory to serve static files from",
+    )
+    parser.add_argument(
+        "--log-level",
+        choices=["critical", "error", "warning", "info", "debug"],
+        default=_DEFAULT_LOG_LEVEL,
+        help="logging verbosity",
+    )
+    parser.add_argument(
+        "--log-format",
+        choices=["auto", "json", "text"],
+        default=_DEFAULT_LOG_FORMAT,
+        help="log format; 'auto' uses text on a TTY and JSON otherwise",
+    )
+    service_parser = subparsers.add_parser(
+        "service", help="manage the leckerli systemd service"
+    )
+    service_parser.add_argument(
+        "action",
+        choices=["install", "uninstall", "status"],
+        help="action to perform on the systemd service",
+    )
+
+    return root.parse_args(argv)
+
+
+def _flag_passed(argv: list[str] | None, flags: tuple[str, ...]) -> bool:
+    """Return True if any of `flags` was passed explicitly on the command line."""
+    arguments = sys.argv[1:] if argv is None else argv
+
+    for argument in arguments:
+        for flag in flags:
+            if argument == flag or argument.startswith(f"{flag}="):
+                return True
+            # attached short option, e.g. "-p8000"
+            if len(flag) == 2 and argument.startswith(flag) and len(argument) > 2:
+                return True
+
+    return False
+
+
+def _apply_env_defaults(args: argparse.Namespace, argv: list[str] | None) -> None:
+    """Apply LECKERLI_* environment variables to options not passed explicitly."""
+    for name, (env_key, convert) in _ENV_OPTIONS.items():
+        if _flag_passed(argv, _OPTION_FLAGS[name]):
+            continue
+
+        raw = os.environ.get(env_key)
+        if raw is None:
+            continue
+
+        try:
+            setattr(args, name, convert(raw))
+        except ValueError as error:
+            raise RuntimeError(f"invalid {env_key}={raw!r}") from error
+
+
+def _build_frame_source(args: argparse.Namespace) -> FrameSource | None:
+    if not (args.camera or args.camera_stdin):
+        return None
+
+    if args.camera_stdin:
+        return StdinMjpegSource()
+
+    try:
+        picamera2: Any = importlib.import_module("picamera2")
+    except ImportError as error:
+        raise RuntimeError(
+            "picamera2 is not available. Install it with "
+            "'apt install python3-picamera2', or pass '--camera-stdin' to read "
+            "an MJPEG stream from stdin, e.g. "
+            '"rpicam-vid -t 0 --codec mjpeg --inline -o - | leckerli serve --camera-stdin"'
+        ) from error
+
+    source = Picamera2Source(cast(Callable[[], Camera], picamera2.Picamera2))
+    # Fail fast if the camera cannot be opened at all.
+    source.probe()
+    return source
+
+
+def _cmd_serve(args: argparse.Namespace) -> None:
+    log.info(
+        "starting leckerli",
+        version=__version__,
+        addr=args.addr,
+        port=args.port,
+        camera=args.camera,
+        camera_stdin=args.camera_stdin,
+        idle_timeout=args.camera_idle_timeout,
+    )
+
+    frame_source = _build_frame_source(args)
+
+    server = create_server(
+        args.addr,
+        args.port,
+        cls=ThreadingHTTPServer,
+        www_dir=args.www,
+        frame_source=frame_source,
+        idle_timeout=args.camera_idle_timeout,
+    )
+
+    try:
+        server.serve_forever()
+    finally:
+        server.server_close()
+
+
+def run(argv: list[str] | None = None) -> None:
+    args = _gather_args(argv)
+
+    if args.command == "serve":
+        _apply_env_defaults(args, argv)
+        log_config.configure(
+            level=args.log_level,
+            fmt=cast(log_config.LogFormat, args.log_format),
+        )
+        _cmd_serve(args)
+    else:
+        log_config.configure()
+        service.dispatch(args.action)
