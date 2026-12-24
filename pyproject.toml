@@ -18,6 +18,7 @@ leckerli = "leckerli.main:main"
 
 [tool.uv]
 package = true
+exclude-newer = "7 days"
 
 [build-system]
 requires = ["setuptools>=77", "setuptools-scm>=8"]
