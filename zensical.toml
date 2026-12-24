@@ -1,0 +1,31 @@
+[project]
+site_name = "Leckerli"
+site_description = "Documentation for Leckerli"
+copyright = "Copyright &copy; 2024 - 2027 lsg551"
+repo_url = "https://github.com/lsg551/leckerli"
+
+[project.plugins.git-revision-date-localized]
+enable_creation_date = true
+
+[project.extra]
+generator = false
+
+[project.theme]
+features = [
+  "search.suggest",
+  "search.highlight",
+  "navigation.path",
+  "content.code.copy",
+]
+
+# Palette toggle for light mode
+[[project.theme.palette]]
+scheme = "default"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+# Palette toggle for dark mode
+[[project.theme.palette]]
+scheme = "slate"
+toggle.icon = "lucide/moon"
+toggle.name = "Switch to light mode"

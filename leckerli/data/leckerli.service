@@ -1,0 +1,15 @@
+[Unit]
+Description=Leckerli
+After=network.target
+
+[Service]
+ExecStart={exec_start}
+Restart=always
+RestartSec=5
+# TODO: validate these limits in production on the Pi Zero; picamera2 frame
+# buffers may need more headroom. Lower once a real memory profile is known.
+MemoryHigh=384M
+MemoryMax=448M
+
+[Install]
+WantedBy=multi-user.target

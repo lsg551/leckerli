@@ -1,0 +1,112 @@
+#!/bin/bash
+
+
+LENGTH=80
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+NC='\033[0m'
+
+# pad spaces so the line reaches LENGTH
+# Args:
+#   $1 (int) - number of characters already used; prints (LENGTH - $1 - len(text)) spaces
+#   $2..$N (str) - text to print before padding; all remaining args are joined with spaces
+pad() {
+    used=$1
+    shift
+    text="$*"
+    # print the text first
+    printf '%s' "$text"
+    # then pad the remaining spaces up to LENGTH
+    offset=$((LENGTH - used - ${#text}))
+    [ "$offset" -lt 0 ] && offset=0
+    printf '%*s' "$offset" ''
+}
+
+OS() {
+    if command -v lsb_release >/dev/null 2>&1; then
+        lsb_release -d | awk -F"\t" '{print $2}'
+    else
+        echo "Unknown OS"
+    fi
+}
+
+IP() {
+    if command -v hostname >/dev/null 2>&1; then
+        hostname -I 2>/dev/null | awk '{print $1}'
+    else
+        echo "Unknown IP"
+    fi
+}
+
+online() {
+    echo "${GREEN}●${NC}"
+}
+
+offline() {
+    echo "${RED}○${NC}"
+}
+
+# The installed version, read from the executable the service runs.
+version() {
+    {leckerli} --version 2>/dev/null | awk '{print $2}'
+}
+
+# The port the running service listens on. It is read from the process itself,
+# so a different --port needs no change here. Empty while the service is down.
+port() {
+    ss -ltnp 2>/dev/null | awk '/"leckerli"/ {n=split($4, a, ":"); print a[n]}' | head -1
+}
+
+VERSION=$(version)
+VERSION=${VERSION:-not installed}
+
+if systemctl is-active leckerli >/dev/null 2>&1; then
+    DOT=$(online)
+    RUNNING=yes
+else
+    DOT=$(offline)
+    RUNNING=no
+fi
+
+
+echo "<*>--------------------------------------------------------------------------<*>"
+cat <<'EOF'
+ |                                                                            | 
+ |                      _              _             _ _                      |
+ |                     | |    ___  ___| | _____ _ __| (_)                     |
+ |                     | |   / _ \/ __| |/ / _ \ '__| | |                     |
+ |                     | |__|  __/ (__|   <  __/ |  | | |                     |
+ |                     |_____\___|\___|_|\_\___|_|  |_|_|                     |
+ |                                                                            |
+ |                                                                            | 
+EOF
+echo " |                                                                            | "
+echo " |            User:  $(pad 23 $(whoami))| "
+echo " |        Hostname:  $(pad 23 $(hostname))| "
+echo " |              IP:  $(pad 23 $(IP))| "
+echo " |              OS:  $(pad 23 $(OS))| "
+echo " |                                                                            | "
+# 76 = width of a row, 22 = label and dot, 8 = "version "
+echo -e " |        leckerli:  ${DOT}  version ${VERSION}$(printf '%*s' $((76 - 22 - 8 - ${#VERSION})) '')| "
+echo " |                                                                            | "
+echo " |                                                                            | "
+if [ "$RUNNING" = yes ]; then
+    echo " |       Leckerli is running. Visit the web interface from any device:        | "
+    echo " |                                                                            | "
+    URL=">>> http://$(IP):$(port) <<<"
+    LEFT=$(( (76 - ${#URL}) / 2 ))
+    echo -e " |${GREEN}$(printf '%*s' "$LEFT")${URL}$(printf '%*s' $((76 - ${#URL} - LEFT)) '')${NC}| "
+    echo " |                                                                            | "
+    echo " |                                                                            | "
+    echo " |                                                                            | "
+else
+    echo " |$(pad 4 "       Leckerli is not running. Start it with:")| "
+    echo " |                                                                            | "
+    echo " |$(pad 4 "           sudo systemctl restart leckerli")| "
+    echo " |                                                                            | "
+    echo " |                                                                            | "
+    echo " |                                                                            | "
+fi
+echo " |                  Docs: https://github.com/lsg551/leckerli                  | "
+echo " |                                                                            | "
+echo "<*>--------------------------------------------------------------------------<*>"
