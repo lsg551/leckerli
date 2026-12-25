@@ -29,16 +29,15 @@ jobs:
       - name: Build the wheel
         run: uv build --wheel
 
-      - name: Rename to a stable asset name
-        run: mv dist/*.whl dist/leckerli-py3-none-any.whl
-
       - name: Attest the wheel
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/leckerli-py3-none-any.whl
+          subject-path: dist/*.whl
 
-      - name: Determine the version
-        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Determine the version and the wheel
+        run: |
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          echo "WHEEL=$(basename dist/*.whl)" >> "$GITHUB_ENV"
 
       - name: Create the draft release
         uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
@@ -50,7 +49,9 @@ jobs:
           prerelease: ${{ contains(env.VERSION, '-') }}
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: dist/leckerli-py3-none-any.whl
+          files: |
+            dist/*.whl
+            install.sh
 
       # GitHub prepends a custom body to the generated notes, so the attestation
       # section is appended in a second pass.
@@ -62,8 +63,10 @@ jobs:
           body: |-
             ---
 
-            You can verify the wheel via GitHub's *artifact attestation* feature:
+            You can verify the wheel via GitHub's *artifact attestation* feature.
+            Download it from this release first:
 
             ```bash
-            gh attestation verify leckerli-py3-none-any.whl --repo lsg551/leckerli
+            gh release download ${{ github.ref_name }} --repo lsg551/leckerli --pattern '*.whl'
+            gh attestation verify ${{ env.WHEEL }} --repo lsg551/leckerli
             ```

@@ -1,0 +1,32 @@
+name: Test Installer Script
+
+# The release workflow only creates a draft. Once it is published, the
+# installer attached to it is run against the real GitHub API, in a container
+# that stands in for a Raspberry Pi (see tests/install/container.sh).
+on:
+  release:
+    types: [published]
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Find the wheel of the release
+        run: |
+          count=$(jq '[.release.assets[].name | select(endswith(".whl"))] | length' "$GITHUB_EVENT_PATH")
+          wheel=$(jq -r '.release.assets[].name | select(endswith(".whl"))' "$GITHUB_EVENT_PATH")
+          if [ "$count" != 1 ]; then
+            echo "The release has $count wheels instead of one: $wheel" >&2
+            exit 1
+          fi
+          echo "WHEEL=$wheel" >> "$GITHUB_ENV"
+      - name: Install from the published release in a Debian arm64 container
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          # A pre-release is never the latest stable release, so the installer
+          # has to be told which release to install.
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          docker run --rm -e DEBIAN_FRONTEND=noninteractive -e PRERELEASE -v "$PWD:/src:ro" \
+            debian:trixie bash /src/tests/install/container.sh release "$TAG" "$WHEEL"

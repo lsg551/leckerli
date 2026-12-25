@@ -74,3 +74,15 @@ jobs:
         with:
           name: leckerli-wheel
           path: dist/*.whl
+
+  # The installer needs a 64-bit ARM system and stands in for the rest of a
+  # Raspberry Pi itself; see tests/install/container.sh.
+  test-installer:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+      - name: Test the installer in a Debian arm64 container
+        run: tests/install/run.sh

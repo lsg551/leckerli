@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# Runs inside a fresh Debian arm64 container, as root. It stands in for what
+# only a Raspberry Pi has (see `stub_pi`) and checks what the installer did.
+#
+#   container.sh fake <folder> <wheel> <port>
+#       Runs the installer of the working tree against a copy of the GitHub API:
+#       Python's built-in web server serves <folder> on <port> (see run.sh).
+#   container.sh release <tag> <wheel>
+#       Runs the installer attached to the published release <tag> of the real
+#       repository. PRERELEASE=true tells it that the release is a pre-release.
+#
+# <wheel> is the file name of the wheel that is expected to be installed.
+
+set -euo pipefail
+
+MODE="${1:?usage: container.sh fake <folder> <wheel> <port> | release <tag> <wheel>}"
+ARG2="${2:?}"
+ARG3="${3:?}"
+ARG4="${4:-}"
+
+# The version is the second part of the wheel's file name.
+VERSION="${ARG3#leckerli-}"
+VERSION="${VERSION%-py3-none-any.whl}"
+
+TEST_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Every call of the stand-ins for dtoverlay and systemctl is noted here.
+CALLS=/var/log/stub-calls.log
+SERVER=""
+INSTALLER=""
+OUTPUT=""
+INSTALLED=1
+
+# fail prints the output of the last installer run and a message, then stops.
+function fail {
+    if [ -n "$OUTPUT" ]; then
+        echo "$OUTPUT"
+    fi
+    echo "FAIL: $*" >&2
+    exit 1
+}
+
+# run_installer runs the installer with LECKERLI_VERSION set to $1 (empty
+# leaves it unset), keeps its output in OUTPUT and its exit status in
+# INSTALLED.
+function run_installer {
+    : >"$CALLS"
+    set +e
+    if [ -n "$1" ]; then
+        OUTPUT="$(LECKERLI_VERSION="$1" bash "$INSTALLER" 2>&1)"
+    else
+        OUTPUT="$(env -u LECKERLI_VERSION bash "$INSTALLER" 2>&1)"
+    fi
+    INSTALLED=$?
+    set -e
+}
+
+# assert_installed checks that leckerli $1 is installed and was set up.
+function assert_installed {
+    local version="$1"
+    local printed
+    printed="$("/opt/leckerli/bin/leckerli" --version)"
+    [ "$printed" = "leckerli $version" ] || fail "'leckerli --version' printed '$printed', not 'leckerli $version'"
+    grep -q '^ExecStart=/opt/leckerli/bin/leckerli serve --camera$' /etc/systemd/system/leckerli.service \
+        || fail "the systemd unit is missing or wrong"
+    grep -qx '/usr/local/bin/systemctl enable leckerli.service' "$CALLS" || fail "the service was not enabled"
+    grep -qx '/usr/local/bin/systemctl restart leckerli.service' "$CALLS" || fail "the service was not started"
+    [ -x /etc/update-motd.d/01-leckerli ] || fail "the login banner is missing"
+    grep -qx 'dtoverlay=pwm-2chan' /boot/firmware/config.txt || fail "PWM is not enabled in config.txt"
+    grep -qx '/usr/local/bin/dtoverlay pwm-2chan' "$CALLS" || fail "the PWM overlay was not loaded"
+}
+
+# expect_success runs the installer with LECKERLI_VERSION set to $1 and checks
+# that leckerli $2 is installed afterwards.
+function expect_success {
+    run_installer "$1"
+    [ "$INSTALLED" -eq 0 ] || fail "the installer exited with status $INSTALLED"
+    assert_installed "$2"
+}
+
+# expect_failure runs the installer with LECKERLI_VERSION set to $1 and checks
+# that it fails and says $2.
+function expect_failure {
+    run_installer "$1"
+    [ "$INSTALLED" -ne 0 ] || fail "the installer accepted LECKERLI_VERSION='$1'"
+    grep -qF -- "$2" <<<"$OUTPUT" || fail "the installer did not say: $2"
+    OUTPUT=""
+}
+
+# stub_pi stands in for what only a Raspberry Pi has: the PWM overlay, systemd
+# and the picamera2 package of Raspberry Pi OS. The stand-ins for the two
+# commands note their calls in $CALLS.
+function stub_pi {
+    mkdir -p /boot/firmware
+    touch /boot/firmware/config.txt
+
+    local tool
+    for tool in dtoverlay systemctl; do
+        printf '#!/bin/sh\necho "$0 $*" >> %s\n' "$CALLS" >"/usr/local/bin/$tool"
+        chmod +x "/usr/local/bin/$tool"
+    done
+
+    # An empty package with a version higher than any real one.
+    mkdir -p /stub/DEBIAN
+    cat >/stub/DEBIAN/control <<'EOF'
+Package: python3-picamera2
+Version: 99:0
+Architecture: all
+Maintainer: Leckerli CI <nobody@example.com>
+Description: Stand-in for the package of Raspberry Pi OS
+ The installer test installs this empty package instead.
+EOF
+    dpkg-deb --build /stub /stub.deb
+    dpkg -i /stub.deb
+}
+
+# test_fake runs the installer against the copy of the GitHub API.
+function test_fake {
+    local www="$ARG2"
+    local port="${ARG4:?}"
+
+    INSTALLER="$TEST_DIR/../../install.sh"
+
+    # The web server needs Python, which the installer installs later.
+    apt-get update -qq
+    apt-get install -y -qq python3
+
+    python3 -m http.server "$port" --bind localhost --directory "$www" &
+    SERVER=$!
+    trap 'kill "$SERVER" 2>/dev/null || true' EXIT
+    # Wait until the server listens; the installer asks it after its first steps.
+    local i
+    for i in $(seq 50); do
+        (exec 3<>"/dev/tcp/localhost/$port") 2>/dev/null && break
+        sleep 0.1
+    done
+    export LECKERLI_API="http://localhost:$port/repos/lsg551/leckerli"
+
+    echo "== The latest stable release"
+    expect_success "" "$VERSION"
+    echo "$OUTPUT"
+
+    echo "== LECKERLI_VERSION=v1.2.3, over the existing installation"
+    expect_success v1.2.3 "$VERSION"
+
+    echo "== LECKERLI_VERSION=1.2.3-beta.1, a pre-release"
+    expect_success 1.2.3-beta.1 "$VERSION"
+
+    echo "== A release without a wheel"
+    expect_failure v99.0.0 "has no wheel file"
+
+    echo "== A release that does not exist"
+    expect_failure 9.9.9 "There is no release v9.9.9"
+
+    echo "== A value that is no release version"
+    expect_failure latest "is not a release version"
+
+    echo "PASS: the installer passed 6 runs against the copy of the GitHub API"
+}
+
+# test_release runs the installer that is attached to a published release.
+function test_release {
+    local tag="$ARG2"
+
+    if ! command -v curl >/dev/null; then
+        apt-get update -qq
+        apt-get install -y -qq curl
+    fi
+    INSTALLER=/tmp/install.sh
+    curl -fsSL -o "$INSTALLER" "https://github.com/lsg551/leckerli/releases/download/$tag/install.sh"
+
+    # Without a version the installer takes the latest stable release, which a
+    # pre-release never is.
+    if [ "${PRERELEASE:-false}" = true ]; then
+        expect_success "$tag" "$VERSION"
+    else
+        expect_success "" "$VERSION"
+    fi
+    echo "$OUTPUT"
+    echo "PASS: the installer of $tag installed leckerli $VERSION"
+}
+
+stub_pi
+
+case "$MODE" in
+    fake) test_fake "$ARG2" "$ARG3" ;;
+    release) test_release "$ARG2" "$ARG3" ;;
+    *)
+        echo "unknown mode: $MODE" >&2
+        exit 1
+        ;;
+esac

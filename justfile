@@ -42,6 +42,11 @@ docs addr="localhost:8001":
 test:
     uv run pytest
 
+# Run the installer in a Debian arm64 container (needs podman or docker)
+[group("test")]
+test-install:
+    tests/install/run.sh
+
 # Run the test suite with a coverage report
 [group("test")]
 coverage:
