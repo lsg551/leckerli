@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import leckerli.server.api as api
+from leckerli import logging as log_config
 from leckerli.lib.camera import FrameSource
 from leckerli.server.api import create_server
 from tests.helpers import BrokenSource, FakeSource, wait_until
@@ -166,3 +167,19 @@ def test_video_returns_503_when_the_source_is_exhausted() -> None:
 
     assert status == 503
     assert b"unavailable" in body
+
+
+def test_request_lines_are_logged_at_debug_level_only(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    port = start_server(None)
+
+    # A request must not add a line to the normal log ...
+    log_config.configure(level="info", fmt="json")
+    request(port, "GET", "/")
+    assert "GET /" not in capsys.readouterr().err
+
+    # ... but it is still there for someone who asks for the debug level.
+    log_config.configure(level="debug", fmt="json")
+    request(port, "GET", "/")
+    assert "GET /" in capsys.readouterr().err

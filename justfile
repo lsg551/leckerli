@@ -32,7 +32,7 @@ format:
     uv run ruff check --fix
     just --fmt
 
-# Serve the docs locally and rebuild on change (port 8000 is the app's default)
+# Serve the docs locally and rebuild on change
 [group("tools")]
 docs addr="localhost:8001":
     uv run zensical serve --dev-addr {{ addr }}

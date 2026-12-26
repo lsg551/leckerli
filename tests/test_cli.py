@@ -13,7 +13,7 @@ def test_serve_defaults() -> None:
     args = cli._gather_args(["serve"])
 
     assert args.command == "serve"
-    assert args.port == 8000
+    assert args.port == 80
     assert args.camera is False
     assert args.camera_stdin is False
     assert args.camera_idle_timeout == 15.0

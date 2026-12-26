@@ -53,6 +53,7 @@ def configure(level: str = DEFAULT_LEVEL, fmt: LogFormat = DEFAULT_FORMAT) -> No
 
     shared: list[Processor] = [
         structlog.contextvars.merge_contextvars,
+        structlog.stdlib.add_logger_name,
         structlog.processors.add_log_level,
         structlog.processors.TimeStamper(fmt="iso", utc=True),
         structlog.processors.StackInfoRenderer(),

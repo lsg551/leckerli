@@ -48,6 +48,13 @@ class Handler(SimpleHTTPRequestHandler):
         return f"{self.client_address[0]}:{self.client_address[1]}"
 
     @override
+    def log_message(self, format: str, *args: object) -> None:
+        # The web server reports every request and every bad request. Left
+        # alone, these lines go straight to stderr, past the log.
+        line = f"{self.address_string()} - - [{self.log_date_time_string()}] {format % args}"
+        log.debug(line)
+
+    @override
     def do_GET(self) -> None:
         if urlparse(self.path).path == "/video":
             self._stream_video()

@@ -54,7 +54,7 @@ def _gather_args(argv: list[str] | None = None) -> argparse.Namespace:
         "-a", "--addr", default="0.0.0.0", help="host address the server should bind to"
     )
     parser.add_argument(
-        "-p", "--port", type=int, default=8000, help="port the server is listening on"
+        "-p", "--port", type=int, default=80, help="port the server is listening on"
     )
     camera_group = parser.add_mutually_exclusive_group()
     camera_group.add_argument(

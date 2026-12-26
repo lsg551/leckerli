@@ -10,6 +10,12 @@ RestartSec=5
 # buffers may need more headroom. Lower once a real memory profile is known.
 MemoryHigh=384M
 MemoryMax=448M
+# libcamera, the camera library below picamera2, prints only errors. Its other
+# messages would fill the journal next to the program's own log.
+Environment=LIBCAMERA_LOG_LEVELS=*:ERROR
+
+StandardOutput=journal
+StandardError=journal
 
 [Install]
 WantedBy=multi-user.target

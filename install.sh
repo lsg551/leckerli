@@ -144,5 +144,5 @@ echo
 echo "Installation of ${TAG} completed!"
 echo
 echo "Everything should be up and running now. The web interface is available at:"
-echo "    http://leckerli.local:8000"
+echo "    http://leckerli.local"
 echo
