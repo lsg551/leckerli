@@ -145,6 +145,11 @@ function test_fake {
     echo "== LECKERLI_VERSION=1.2.3-beta.1, a pre-release"
     expect_success 1.2.3-beta.1 "$VERSION"
 
+    # The container has no PWM, so every run loads the overlay again. The line
+    # that loads it at every start of the Pi must still be added only once.
+    lines="$(grep -c 'dtoverlay=pwm-2chan' /boot/firmware/config.txt || true)"
+    [ "$lines" -eq 1 ] || fail "config.txt has $lines lines for PWM after three installations, not 1"
+
     echo "== A release without a wheel"
     expect_failure v99.0.0 "has no wheel file"
 

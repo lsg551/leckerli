@@ -116,10 +116,12 @@ fi
 # ==================== Enable PWM ====================
 
 step "Enabling PWM"
-if ! ls /dev | grep -q pwm; then
-  # edit /boot/firmware/config.txt to enable PWM permanently
+if ! grep -q 'dtoverlay=pwm-2chan' /boot/firmware/config.txt; then
+  # Load the overlay at every start of the Pi.
   echo "dtoverlay=pwm-2chan" >>/boot/firmware/config.txt
-  # for this session, enable temporarily to avoid reboot
+fi
+if [ ! -e /sys/class/pwm/pwmchip0 ]; then
+  # Load it now as well, so that no reboot is needed.
   dtoverlay pwm-2chan
 fi
 
