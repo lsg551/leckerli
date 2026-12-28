@@ -15,6 +15,10 @@ import sys
 from importlib.resources import files
 from pathlib import Path
 
+import structlog
+
+log = structlog.get_logger(__name__)
+
 UNIT_NAME = "leckerli.service"
 UNIT_PATH = Path("/etc/systemd/system") / UNIT_NAME
 MOTD_PATH = Path("/etc/update-motd.d/01-leckerli")
@@ -92,14 +96,16 @@ def _systemctl(*args: str, check: bool = True) -> subprocess.CompletedProcess[st
 def _link_on_path() -> None:
     """Link the leckerli command into /usr/local/bin, so it runs by its name.
 
-    An existing link is replaced. A file in its place is left alone, because
-    it could belong to the user.
-
-    Raises:
-        RuntimeError: If something that is not a link is in the way.
+    An existing link is replaced. A file in its place is left alone, because it
+    could belong to the user; that is reported as a warning, since the service
+    runs without the link.
     """
     if LINK_PATH.exists() and not LINK_PATH.is_symlink():
-        raise RuntimeError(f"{LINK_PATH} is not a link; move it away to put leckerli on the PATH")
+        log.warning(
+            "leckerli is not on the PATH",
+            reason=f"{LINK_PATH} is not a link; move it away and run the installer again",
+        )
+        return
     LINK_PATH.unlink(missing_ok=True)
     LINK_PATH.symlink_to(_leckerli_executable())
 

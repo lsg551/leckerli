@@ -195,6 +195,21 @@ function test_fake {
     [ ! -e /etc/systemd/system/leckerli.service ] || fail "the unit is still there after the uninstall"
     [ ! -L /usr/local/bin/leckerli ] || fail "the link is still there after the uninstall"
 
+    # The first installer left its old binary at that path. A file there must
+    # not fail the installation: it is left alone and reported.
+    echo "== A file is in the way on the PATH"
+    echo "the old binary" >/usr/local/bin/leckerli
+    set +e
+    OUTPUT="$(/opt/leckerli/bin/leckerli service install 2>&1)"
+    INSTALLED=$?
+    set -e
+    [ "$INSTALLED" -eq 0 ] || fail "'leckerli service install' exited with status $INSTALLED because of the file on the PATH"
+    expect_message "leckerli is not on the PATH"
+    expect_message "/usr/local/bin/leckerli is not a link; move it away and run the installer again"
+    [ "$(cat /usr/local/bin/leckerli)" = "the old binary" ] || fail "the file on the PATH was changed"
+    [ -e /etc/systemd/system/leckerli.service ] || fail "the unit is missing after an installation with a file on the PATH"
+    echo "$OUTPUT" | tail -3
+
     echo "PASS: the installer passed 6 runs against the copy of the GitHub API"
 }
 

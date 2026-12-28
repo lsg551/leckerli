@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import pytest
+import structlog
 
 from leckerli import service
 
@@ -156,13 +157,26 @@ def test_install_replaces_an_old_link(link_path: Path, monkeypatch: pytest.Monke
     assert os.readlink(link_path) == "/usr/bin/leckerli"
 
 
-def test_install_leaves_a_file_on_path_alone(link_path: Path) -> None:
-    link_path.write_text("the user's own script")
+def test_install_finishes_when_a_file_is_in_the_way_on_the_path(
+    unit_path: Path,
+    motd_path: Path,
+    link_path: Path,
+    systemctl_calls: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The first installer left its old binary at that path.
+    link_path.write_text("the old leckerli binary")
+    monkeypatch.setattr(service, "_leckerli_executable", lambda: "/usr/bin/leckerli")
 
-    with pytest.raises(RuntimeError, match="is not a link"):
-        service._link_on_path()
+    with structlog.testing.capture_logs() as logs:
+        service.install()
 
-    assert link_path.read_text() == "the user's own script"
+    assert unit_path.exists()
+    assert link_path.read_text() == "the old leckerli binary"
+    assert [(entry["event"], entry["log_level"]) for entry in logs] == [
+        ("leckerli is not on the PATH", "warning")
+    ]
+    assert str(link_path) in logs[0]["reason"]
 
 
 def test_uninstall_removes_the_link_but_not_a_file(unit_path: Path, link_path: Path) -> None:
