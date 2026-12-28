@@ -1,0 +1,233 @@
+import dataclasses
+import json
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+import structlog
+
+from leckerli.settings import FIELDS, SECTIONS, Settings, SettingsStore, default_config_path
+
+
+def entry_error(logs: Sequence[Mapping[str, Any]]) -> str:
+    return str(logs[0]["error"])
+
+
+def test_the_groups_hold_every_setting_once() -> None:
+    grouped = [name for names in SECTIONS.values() for name in names]
+
+    assert sorted(grouped) == sorted(FIELDS)
+
+
+def events(logs: Sequence[Mapping[str, Any]]) -> list[str]:
+    return [str(entry["event"]) for entry in logs]
+
+
+def test_a_missing_file_means_the_defaults(tmp_path: Path) -> None:
+    path = tmp_path / "missing" / "config.json"
+
+    with structlog.testing.capture_logs() as logs:
+        store = SettingsStore(path)
+
+    assert store.current == Settings()
+    # The log says that there was no file, and where it will be.
+    assert events(logs) == ["no config file yet, starting with the defaults", "settings in use"]
+    assert logs[0]["path"] == str(path)
+
+
+def test_the_log_says_that_settings_were_loaded(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text('{"dispense_duration": 4.0}')
+
+    with structlog.testing.capture_logs() as logs:
+        store = SettingsStore(path)
+
+    assert store.current.dispense_duration == 4.0
+    assert events(logs) == ["settings loaded", "settings in use"]
+    assert logs[0]["path"] == str(path)
+    # At debug level the log holds every value in use.
+    assert logs[1]["dispense_duration"] == 4.0
+
+
+def test_an_unknown_name_in_the_file_is_skipped(tmp_path: Path) -> None:
+    # A newer version wrote the file; it knows a setting this one does not.
+    path = tmp_path / "config.json"
+    path.write_text('{"dispense_duration": 4.0, "treats_per_day": 3}')
+
+    with structlog.testing.capture_logs() as logs:
+        store = SettingsStore(path)
+
+    assert store.current.dispense_duration == 4.0
+    assert "settings could not be read" not in events(logs)
+
+
+def test_the_log_names_the_changes_and_a_new_file(tmp_path: Path) -> None:
+    path = tmp_path / "new" / "config.json"
+    store = SettingsStore(path)
+
+    with structlog.testing.capture_logs() as logs:
+        store.update({"dispense_duration": 4.0})
+        store.update({"jpeg_quality": 80})
+
+    saved = [entry for entry in logs if entry["event"] == "settings saved"]
+    assert [entry["changed"] for entry in saved] == [["dispense_duration"], ["jpeg_quality"]]
+    # The first save made the file, the second one replaced it.
+    assert [entry["created"] for entry in saved] == [True, False]
+    assert saved[0]["path"] == str(path)
+
+
+def test_changes_are_stored_and_read_back(tmp_path: Path) -> None:
+    # The folder does not exist yet, as on a fresh installation.
+    path = tmp_path / "new" / "config.json"
+
+    SettingsStore(path).update({"dispense_duration": 3.5, "jpeg_quality": "95"})
+
+    stored = json.loads(path.read_text())
+    assert stored["dispense_duration"] == 3.5
+    # Text from a form becomes a number of the right type.
+    assert stored["jpeg_quality"] == 95
+    assert SettingsStore(path).current.dispense_duration == 3.5
+
+
+def test_a_change_leaves_the_other_settings_alone(tmp_path: Path) -> None:
+    store = SettingsStore(tmp_path / "config.json")
+
+    store.update({"dispense_duration": 4.0})
+    settings = store.update({"jpeg_quality": 80})
+
+    assert settings.dispense_duration == 4.0
+    assert settings.jpeg_quality == 80
+    assert store.current is settings
+
+
+def test_an_unknown_setting_is_rejected() -> None:
+    with pytest.raises(ValueError, match="unknown setting 'treats'"):
+        Settings().replace({"treats": 3})
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("dispense_duration", 0),
+        ("dispense_speed", 1.5),
+        ("camera_idle_timeout", -1),
+        ("jpeg_quality", 101),
+        ("servo_pin", 1),
+        ("servo_min_pulse_ms", 3),
+    ],
+)
+def test_a_value_outside_its_limits_is_rejected(name: str, value: float) -> None:
+    with pytest.raises(ValueError, match=name):
+        Settings().replace({name: value})
+
+
+def test_the_shortest_pulse_must_be_below_the_longest_one() -> None:
+    with pytest.raises(ValueError, match="servo_min_pulse_ms must be below"):
+        Settings().replace({"servo_min_pulse_ms": 2.0})
+
+
+@pytest.mark.parametrize(("name", "value"), [("dispense_duration", "soon"), ("jpeg_quality", "")])
+def test_a_value_that_is_no_number_is_rejected(name: str, value: str) -> None:
+    with pytest.raises(ValueError, match=f"{name} must be a number"):
+        Settings().replace({name: value})
+
+
+@pytest.mark.parametrize(("name", "value"), [("servo_pin", 17.9), ("jpeg_quality", "90.7")])
+def test_a_decimal_for_a_whole_number_setting_is_rejected(name: str, value: object) -> None:
+    # Silently dropping the decimals would store a value nobody typed.
+    with pytest.raises(ValueError, match=f"{name} must be a whole number"):
+        Settings().replace({name: value})
+
+
+def test_an_invalid_change_is_not_stored(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    store = SettingsStore(path)
+
+    with pytest.raises(ValueError, match="dispense_duration must be between"):
+        store.update({"dispense_duration": 0})
+
+    assert store.current == Settings()
+    assert not path.exists()
+
+
+def test_a_corrupt_file_means_the_defaults(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text('{"dispense_duration": ')
+
+    with structlog.testing.capture_logs() as logs:
+        store = SettingsStore(path)
+
+    assert store.current == Settings()
+    assert events(logs) == ["settings could not be read, using the defaults", "settings in use"]
+    assert entry_error(logs) == "Expecting value: line 1 column 23 (char 22)"
+
+
+def test_a_file_outside_the_limits_means_the_defaults(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text('{"dispense_duration": -5}')
+
+    with structlog.testing.capture_logs() as logs:
+        assert SettingsStore(path).current == Settings()
+
+    assert "dispense_duration must be between" in entry_error(logs)
+
+
+def test_a_file_that_holds_no_object_means_the_defaults(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text("[1, 2]")
+
+    with structlog.testing.capture_logs() as logs:
+        assert SettingsStore(path).current == Settings()
+
+    assert entry_error(logs) == "the file does not hold an object"
+
+
+def test_a_failed_write_keeps_the_settings_and_tells_nobody(tmp_path: Path) -> None:
+    # A folder in place of the file cannot be written to.
+    store = SettingsStore(tmp_path)
+    heard: list[Settings] = []
+    store.on_change(heard.append)
+
+    with pytest.raises(OSError, match="Is a directory"):
+        store.update({"dispense_duration": 6.0})
+
+    assert store.current == Settings()
+    assert heard == []
+
+
+def test_listeners_hear_every_change(tmp_path: Path) -> None:
+    store = SettingsStore(tmp_path / "config.json")
+    heard: list[Settings] = []
+    store.on_change(heard.append)
+
+    settings = store.update({"jpeg_quality": 70})
+
+    assert heard == [settings]
+
+
+def test_the_limits_cover_every_setting() -> None:
+    assert set(FIELDS) == {field.name for field in dataclasses.fields(Settings)}
+
+
+def test_the_default_path_is_in_the_config_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
+    monkeypatch.setenv("HOME", "/home/pi")
+
+    assert default_config_path() == Path("/home/pi/.config/leckerli/config.json")
+
+
+def test_the_default_path_follows_xdg_config_home(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/xdg/config")
+
+    assert default_config_path() == Path("/xdg/config/leckerli/config.json")
+
+
+@pytest.mark.parametrize("value", ["", "relative/config"])
+def test_a_relative_or_empty_xdg_config_home_is_ignored(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("XDG_CONFIG_HOME", value)
+    monkeypatch.setenv("HOME", "/home/pi")
+
+    assert default_config_path() == Path("/home/pi/.config/leckerli/config.json")

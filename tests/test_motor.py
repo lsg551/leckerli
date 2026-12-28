@@ -14,8 +14,10 @@ class FakeServo:
     # A broken servo refuses to turn; it stands in for a GPIO error.
     broken: ClassVar[bool] = False
 
-    def __init__(self, pin: int) -> None:
+    def __init__(self, pin: int, *, min_pulse_width: float, max_pulse_width: float) -> None:
         self.pin = pin
+        self.min_pulse_width = min_pulse_width
+        self.max_pulse_width = max_pulse_width
         self._value: float | None = 0.0
         self.values: list[float] = []
         self.detached = False
@@ -57,10 +59,11 @@ def servos(monkeypatch: pytest.MonkeyPatch) -> list[FakeServo]:
 
 
 def test_rotate_clamps_the_speed_and_stops_the_servo(servos: list[FakeServo]) -> None:
-    motor.rotate(5.0, 0.0)
+    motor.rotate(5.0, 0.0, pin=17, min_pulse_width=0.0006, max_pulse_width=0.0024)
 
     servo = servos[0]
-    assert servo.pin == motor.SERVO_PIN
+    # The calibration of the servo reaches the servo unchanged.
+    assert (servo.pin, servo.min_pulse_width, servo.max_pulse_width) == (17, 0.0006, 0.0024)
     assert servo.values == [1.0]
     assert servo.detached
     assert servo.closed
@@ -70,7 +73,7 @@ def test_rotate_stops_the_servo_even_when_it_fails(servos: list[FakeServo]) -> N
     FakeServo.broken = True
 
     with pytest.raises(RuntimeError, match="gpio is busy"):
-        motor.rotate(1.0, 0.0)
+        motor.rotate(1.0, 0.0, pin=18, min_pulse_width=0.001, max_pulse_width=0.002)
 
     assert servos[0].detached
     assert servos[0].closed

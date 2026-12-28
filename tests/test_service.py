@@ -62,6 +62,7 @@ def test_render_unit_points_at_this_install(monkeypatch: pytest.MonkeyPatch) -> 
     unit = service._render_unit()
 
     assert "ExecStart=/opt/leckerli/bin/leckerli serve --camera" in unit
+    assert "--config /etc/leckerli/config.json" in unit
     assert "{exec_start}" not in unit
     assert "MemoryMax=448M" in unit
 

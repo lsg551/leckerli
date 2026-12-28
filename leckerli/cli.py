@@ -15,11 +15,11 @@ from . import __version__, service
 from . import logging as log_config
 from .lib.camera import Camera, FrameSource, Picamera2Source, StdinMjpegSource
 from .server.api import create_server
+from .settings import SettingsStore, default_config_path
 
 log = structlog.get_logger(__name__)
 
 _DEFAULT_WWW_DIR = Path(__file__).resolve().parent / "www"
-_DEFAULT_IDLE_TIMEOUT = 15.0
 _DEFAULT_LOG_LEVEL = "info"
 _DEFAULT_LOG_FORMAT = "auto"
 
@@ -29,7 +29,7 @@ _DEFAULT_LOG_FORMAT = "auto"
 _ENV_OPTIONS: dict[str, tuple[str, Callable[[str], object], tuple[str, ...]]] = {
     "addr": ("LECKERLI_ADDR", str, ("-a", "--addr")),
     "port": ("LECKERLI_PORT", int, ("-p", "--port")),
-    "camera_idle_timeout": ("LECKERLI_CAMERA_IDLE_TIMEOUT", float, ("--camera-idle-timeout",)),
+    "config": ("LECKERLI_CONFIG", Path, ("--config",)),
     "log_level": ("LECKERLI_LOG_LEVEL", str, ("--log-level",)),
     "log_format": ("LECKERLI_LOG_FORMAT", str, ("--log-format",)),
 }
@@ -69,11 +69,11 @@ def _gather_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="read an MJPEG stream from stdin (debugging)",
     )
     parser.add_argument(
-        "--camera-idle-timeout",
-        type=float,
-        default=_DEFAULT_IDLE_TIMEOUT,
-        metavar="SECONDS",
-        help="stop the camera when no client is watching for this long",
+        "--config",
+        type=Path,
+        default=default_config_path(),
+        metavar="PATH",
+        help="config file; the settings in it are edited on the web page",
     )
     parser.add_argument(
         "--log-level",
@@ -182,7 +182,6 @@ def _cmd_serve(args: argparse.Namespace) -> None:
         port=args.port,
         camera=args.camera,
         camera_stdin=args.camera_stdin,
-        idle_timeout=args.camera_idle_timeout,
     )
 
     frame_source = _build_frame_source(args)
@@ -193,7 +192,7 @@ def _cmd_serve(args: argparse.Namespace) -> None:
         cls=ThreadingHTTPServer,
         www_dir=_DEFAULT_WWW_DIR,
         frame_source=frame_source,
-        idle_timeout=args.camera_idle_timeout,
+        settings=SettingsStore(args.config),
     )
 
     try:

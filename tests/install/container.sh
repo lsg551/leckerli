@@ -62,7 +62,7 @@ function run_installer {
 # the source folder, so a mistake in packing them would only show on the Pi.
 function assert_web_ui {
     local file
-    for file in /opt/leckerli/lib/python3.*/site-packages/leckerli/www/{app.css,favicon.svg,apple-touch-icon.png,vendor/htmx.min.js}; do
+    for file in /opt/leckerli/lib/python3.*/site-packages/leckerli/www/{app.css,favicon.svg,apple-touch-icon.png,settings.html,vendor/htmx.min.js}; do
         [ -f "$file" ] || fail "$file is missing from the installation"
     done
 }
@@ -73,7 +73,7 @@ function assert_installed {
     local printed
     printed="$("/opt/leckerli/bin/leckerli" --version)"
     [ "$printed" = "leckerli $version" ] || fail "'leckerli --version' printed '$printed', not 'leckerli $version'"
-    grep -q '^ExecStart=/opt/leckerli/bin/leckerli serve --camera$' /etc/systemd/system/leckerli.service \
+    grep -q '^ExecStart=/opt/leckerli/bin/leckerli serve --camera --config /etc/leckerli/config.json$' /etc/systemd/system/leckerli.service \
         || fail "the systemd unit is missing or wrong"
     grep -qx '/usr/local/bin/systemctl enable leckerli.service' "$CALLS" || fail "the service was not enabled"
     grep -qx '/usr/local/bin/systemctl restart leckerli.service' "$CALLS" || fail "the service was not started"

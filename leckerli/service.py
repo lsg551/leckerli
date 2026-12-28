@@ -20,7 +20,11 @@ UNIT_PATH = Path("/etc/systemd/system") / UNIT_NAME
 MOTD_PATH = Path("/etc/update-motd.d/01-leckerli")
 # The link that makes `leckerli` runnable by name.
 LINK_PATH = Path("/usr/local/bin/leckerli")
-SERVICE_ARGS = ("serve", "--camera")
+# Where the service keeps its config file. The folder is made when the first
+# setting is saved. Removing the service leaves the file: it holds the settings
+# of the user.
+CONFIG_PATH = Path("/etc/leckerli/config.json")
+SERVICE_ARGS = ("serve", "--camera", "--config", str(CONFIG_PATH))
 
 
 def _leckerli_executable() -> str:

@@ -15,10 +15,21 @@
 </head>
 
 <body class="flex h-dvh flex-col items-center bg-white text-gray-900">
-    <h1 class="flex items-center gap-3 p-4 text-2xl font-bold">
-        <img src="/favicon.svg" alt="" class="size-8">
-        Leckerli
-    </h1>
+    <header class="relative w-full">
+        <h1 class="flex items-center justify-center gap-3 p-4 text-2xl font-bold">
+            <img src="/favicon.svg" alt="" class="size-8">
+            Leckerli
+        </h1>
+        <a href="/settings" aria-label="Settings" title="Settings"
+           class="absolute top-1/2 right-4 -translate-y-1/2 rounded-full p-2 text-gray-500 hover:bg-gray-100">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" class="size-6" aria-hidden="true">
+                <circle cx="12" cy="12" r="6.5"/>
+                <circle cx="12" cy="12" r="2"/>
+                <path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4M4.6 4.6l2.8 2.8M16.6 16.6l2.8 2.8M19.4 4.6l-2.8 2.8M7.4 16.6l-2.8 2.8"/>
+            </svg>
+        </a>
+    </header>
 
     <main class="flex min-h-0 w-full flex-1 flex-col items-center justify-center p-4">
         <div class="relative aspect-4/3 min-h-0 w-full max-w-160 overflow-hidden rounded-xl bg-gray-200">

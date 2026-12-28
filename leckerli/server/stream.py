@@ -51,7 +51,8 @@ class StreamPublisher:
                 subscriber leaves.
         """
         self._source = source
-        self._idle_timeout = idle_timeout
+        # Public, because a saved setting changes it while the server runs.
+        self.idle_timeout = idle_timeout
 
         self._cond = threading.Condition()
         self._latest_frame: bytes | None = None
@@ -161,7 +162,7 @@ class StreamPublisher:
                     if self._subscribers == 0:
                         if self._idle_since is None:
                             self._idle_since = time.monotonic()
-                        elif time.monotonic() - self._idle_since >= self._idle_timeout:
+                        elif time.monotonic() - self._idle_since >= self.idle_timeout:
                             log.info("camera idle, stopping stream")
                             break
                     else:

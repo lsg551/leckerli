@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -7,6 +8,7 @@ import structlog
 
 from leckerli import cli
 from leckerli.lib.camera import Picamera2Source, StdinMjpegSource
+from leckerli.settings import Settings, SettingsStore
 
 
 def test_serve_defaults() -> None:
@@ -16,7 +18,7 @@ def test_serve_defaults() -> None:
     assert args.port == 80
     assert args.camera is False
     assert args.camera_stdin is False
-    assert args.camera_idle_timeout == 15.0
+    assert args.config == cli.default_config_path()
     assert args.log_level == "info"
     assert args.log_format == "auto"
 
@@ -43,14 +45,14 @@ def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_env_defaults_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LECKERLI_PORT", "9000")
-    monkeypatch.setenv("LECKERLI_CAMERA_IDLE_TIMEOUT", "0.5")
+    monkeypatch.setenv("LECKERLI_CONFIG", "/tmp/leckerli.json")
     argv = ["serve"]
     args = cli._gather_args(argv)
 
     cli._apply_env_defaults(args, argv)
 
     assert args.port == 9000
-    assert args.camera_idle_timeout == 0.5
+    assert args.config == Path("/tmp/leckerli.json")
 
 
 def test_explicit_flag_beats_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -123,7 +125,9 @@ def test_camera_that_cannot_open_is_logged_not_fatal(monkeypatch: pytest.MonkeyP
     assert [entry["event"] for entry in logs] == ["camera unavailable at startup"]
 
 
-def test_serve_passes_the_options_to_the_server(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_serve_passes_the_options_to_the_server(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     created: dict[str, object] = {}
 
     class FakeServer:
@@ -139,15 +143,20 @@ def test_serve_passes_the_options_to_the_server(monkeypatch: pytest.MonkeyPatch)
 
     monkeypatch.setattr(cli, "create_server", fake_create_server)
 
-    cli.run(["serve", "-a", "127.0.0.1", "-p", "9000", "--camera-idle-timeout", "3"])
+    config_file = tmp_path / "config.json"
+    cli.run(["serve", "-a", "127.0.0.1", "-p", "9000", "--config", str(config_file)])
 
+    # The store reads the file the flag names; a missing file means the defaults.
+    settings = created.pop("settings")
+    assert isinstance(settings, SettingsStore)
+    assert settings.path == config_file
+    assert settings.current == Settings()
     assert created == {
         "host": "127.0.0.1",
         "port": 9000,
         "cls": cli.ThreadingHTTPServer,
         "www_dir": cli._DEFAULT_WWW_DIR,
         "frame_source": None,
-        "idle_timeout": 3.0,
         "served": True,
         "closed": True,
     }
