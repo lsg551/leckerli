@@ -5,6 +5,13 @@ set shell := ["bash", "-cu"]
 step_summary := env("GITHUB_STEP_SUMMARY", "")
 markdown_report := if step_summary != "" { "--cov-report=markdown-append:" + step_summary } else { "" }
 
+# Versions of the libraries of the web interface. To upgrade one, change its
+# version here and run `just vendor`.
+htmx_version := "2.0.11"
+# The checksum makes sure that only the checked file goes into the wheel.
+htmx_sha256 := "d6fdc75f204e6bdefa99b69bf1e6d4ac69b8a364f77929f45c13476b4000f717"
+tailwind_version := "4.3.5"
+
 [private]
 default: build
 
@@ -36,6 +43,43 @@ format:
 [group("tools")]
 docs addr="localhost:8001":
     uv run zensical serve --dev-addr {{ addr }}
+
+# Download htmx and build the stylesheet of the web interface. Both results are
+# committed, so building and testing need no download.
+[group("tools")]
+vendor: css
+    #!/usr/bin/env bash
+    set -euo pipefail
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    curl -fsSL --max-time 60 -o "$tmp/htmx.min.js" \
+        "https://github.com/bigskysoftware/htmx/releases/download/v{{ htmx_version }}/htmx.min.js"
+    if ! echo "{{ htmx_sha256 }}  $tmp/htmx.min.js" | shasum -a 256 --check; then
+        echo "Error: htmx {{ htmx_version }} does not match htmx_sha256 in the justfile." >&2
+        echo "SHA-256 of the downloaded file: $(shasum -a 256 "$tmp/htmx.min.js" | cut -d ' ' -f 1)" >&2
+        exit 1
+    fi
+    mkdir -p leckerli/www/vendor
+    mv "$tmp/htmx.min.js" leckerli/www/vendor/htmx.min.js
+
+# Build leckerli/www/app.css from the class names in the web interface. The
+# Tailwind program needs no Node; it is downloaded once per version into
+# .tools/, which git ignores. `just css --watch` rebuilds on every change.
+[group("tools")]
+css *flags:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Tailwind names its programs by system and processor, e.g. macos-arm64.
+    os=$(uname -s | tr '[:upper:]' '[:lower:]' | sed 's/^darwin$/macos/')
+    arch=$(uname -m | sed -e 's/aarch64/arm64/' -e 's/x86_64/x64/')
+    dir=.tools/tailwindcss-{{ tailwind_version }}-$os-$arch
+    if [ ! -x "$dir/tailwindcss" ]; then
+        mkdir -p "$dir"
+        curl -fsSL --max-time 600 -o "$dir/tailwindcss" \
+            "https://github.com/tailwindlabs/tailwindcss/releases/download/v{{ tailwind_version }}/tailwindcss-$os-$arch"
+        chmod +x "$dir/tailwindcss"
+    fi
+    "$dir/tailwindcss" --input styles/tailwind.css --output leckerli/www/app.css --minify {{ flags }}
 
 # Run the test suite
 [group("test")]

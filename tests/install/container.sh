@@ -54,6 +54,16 @@ function run_installer {
     set -e
 }
 
+# assert_web_ui checks that the installed package contains the files that the
+# pages load besides the HTML. On the development computer they are served from
+# the source folder, so a mistake in packing them would only show on the Pi.
+function assert_web_ui {
+    local file
+    for file in /opt/leckerli/lib/python3.*/site-packages/leckerli/www/{app.css,vendor/htmx.min.js}; do
+        [ -f "$file" ] || fail "$file is missing from the installation"
+    done
+}
+
 # assert_installed checks that leckerli $1 is installed and was set up.
 function assert_installed {
     local version="$1"
@@ -67,6 +77,7 @@ function assert_installed {
     [ -x /etc/update-motd.d/01-leckerli ] || fail "the login banner is missing"
     grep -qx 'dtoverlay=pwm-2chan' /boot/firmware/config.txt || fail "PWM is not enabled in config.txt"
     grep -qx '/usr/local/bin/dtoverlay pwm-2chan' "$CALLS" || fail "the PWM overlay was not loaded"
+    assert_web_ui
 }
 
 # expect_success runs the installer with LECKERLI_VERSION set to $1 and checks

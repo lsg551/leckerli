@@ -1,0 +1,4 @@
+# htmx is downloaded and app.css is written by Tailwind (see `just vendor` in
+# the justfile). Git treats them as binary and GitHub hides them in changes.
+leckerli/www/app.css linguist-generated=true -diff
+leckerli/www/vendor/htmx.min.js linguist-generated=true -diff

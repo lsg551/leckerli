@@ -1,0 +1,5 @@
+/* Source of leckerli/www/app.css, built by `just css`. */
+@import "tailwindcss" source(none);
+@source "../leckerli/www";
+@source not "../leckerli/www/vendor";
+@source not "../leckerli/www/__init__.py";

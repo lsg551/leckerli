@@ -37,7 +37,7 @@ dev = [
 include = ["leckerli*"]
 
 [tool.setuptools.package-data]
-"leckerli.www" = ["*.html"]
+"leckerli.www" = ["*.html", "*.css", "vendor/*.js"]
 "leckerli.data" = ["*.service", "motd"]
 
 # The version is derived from git tags (`git tag v0.1.0`); there is no static

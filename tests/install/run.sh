@@ -36,6 +36,10 @@ fi
 
 # The scratch files go into a temporary folder
 PORT=8765
+# setuptools copies the package into build/lib and leaves files behind that are
+# gone from the sources. Start from a clean copy, so the wheel really is built
+# from the working tree.
+rm -rf build/lib
 mkdir -p build
 WORK="$(mktemp -d "$PWD/build/install-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT

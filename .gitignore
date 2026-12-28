@@ -21,3 +21,6 @@ htmlcov/
 
 # Docs build output
 /site
+
+# Programs downloaded by `just vendor` (see the justfile)
+.tools/
