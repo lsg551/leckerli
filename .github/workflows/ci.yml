@@ -28,6 +28,18 @@ jobs:
           just-version: "1.60.0"
       - name: Check the justfile formatting
         run: just --fmt --check
+      - name: Find the version of Tailwind CSS
+        id: tailwind
+        run: echo "version=$(just --evaluate tailwind_version)" >> "$GITHUB_OUTPUT"
+      - name: Cache the program of Tailwind CSS
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # `just vendor-check` downloads the program into .tools/ the first
+          # time. The cache saves the download on the runs that follow.
+          path: .tools
+          key: tailwindcss-${{ steps.tailwind.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+      - name: Check that the committed htmx and stylesheet are current
+        run: just vendor-check
 
   test:
     runs-on: ubuntu-latest
