@@ -79,7 +79,7 @@ css *flags:
             "https://github.com/tailwindlabs/tailwindcss/releases/download/v{{ tailwind_version }}/tailwindcss-$os-$arch"
         chmod +x "$dir/tailwindcss"
     fi
-    "$dir/tailwindcss" --input styles/tailwind.css --output leckerli/www/app.css --minify {{ flags }}
+    "$dir/tailwindcss" --input styles/app.src.css --output leckerli/www/app.css --minify {{ flags }}
 
 # Run the test suite
 [group("test")]

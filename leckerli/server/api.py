@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import html
 import json
+import traceback
 from collections.abc import Iterator
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
@@ -13,6 +15,7 @@ from urllib.parse import urlparse
 
 import structlog
 
+from .. import __version__
 from ..lib import motor
 from ..lib.camera import FrameSource
 from .stream import StreamError, StreamPublisher
@@ -27,6 +30,29 @@ _FRAME_PREFIX = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
 _FRAME_SUFFIX = b"\r\n"
 
 
+def _failed_dispense_html(error: Exception) -> str:
+    """Build the HTML that tells the page about a failed dispense.
+
+    The page shows the reason when the error has one, and offers the traceback
+    in a folded box. The log gets the full error as well. The HTML carries no
+    classes; the look of the box is set in styles/app.src.css.
+
+    Args:
+        error: The error that made dispensing fail.
+
+    Returns:
+        An HTML fragment for the page, with every text in it escaped.
+    """
+    line = "Dispensing failed"
+    text = str(error).strip()
+    if text:
+        line += f": {html.escape(text.splitlines()[0])}"
+    return (
+        f"{line}<details><summary>Show the log</summary>"
+        f"<pre>{html.escape(''.join(traceback.format_exception(error)))}</pre></details>"
+    )
+
+
 class Handler(SimpleHTTPRequestHandler):
     """Serve the video stream, the dispense API and the static web UI."""
 
@@ -36,13 +62,29 @@ class Handler(SimpleHTTPRequestHandler):
     # and its subscription alive, so the camera would never switch off.
     timeout = SOCKET_TIMEOUT_SECONDS
 
-    def _send_json(self, data: object, status: int = 200) -> None:
-        payload = json.dumps(data).encode("utf-8")
+    def _send(self, body: bytes, content_type: str, status: int = 200) -> None:
         self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(payload)
+        self.wfile.write(body)
+
+    def _send_json(self, data: object, status: int = 200) -> None:
+        self._send(json.dumps(data).encode("utf-8"), "application/json", status)
+
+    def _send_html(self, fragment: str, status: int = 200) -> None:
+        self._send(fragment.encode("utf-8"), "text/html; charset=utf-8", status)
+
+    def _wants_html(self) -> bool:
+        """Tell whether the client wants its answer as HTML for the page.
+
+        The page sends its requests through htmx, which adds the `HX-Request`
+        header. Other programs, such as Home Assistant, get JSON.
+
+        Returns:
+            True if the request has the header of htmx.
+        """
+        return "HX-Request" in self.headers
 
     def _client(self) -> str:
         return f"{self.client_address[0]}:{self.client_address[1]}"
@@ -58,6 +100,9 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:
         if urlparse(self.path).path == "/video":
             self._stream_video()
+            return
+        if urlparse(self.path).path == "/api/version":
+            self._version()
             return
         super().do_GET()
 
@@ -108,18 +153,33 @@ class Handler(SimpleHTTPRequestHandler):
                 log.info("video client disconnected", client=self._client())
 
     def _dispense(self) -> None:
+        """Dispense a treat and answer the page with HTML to show, or JSON."""
+        wants_html = self._wants_html()
         try:
             motor.rotate(DISPENSE_SPEED, DISPENSE_DURATION_SECONDS)
         except Exception as error:
             log.error("dispense failed", error=str(error), exc_info=True)
-            self._send_json(
-                {"error": "dispense failed", "detail": str(error)},
-                status=500,
-            )
+            if wants_html:
+                self._send_html(_failed_dispense_html(error), status=500)
+            else:
+                self._send_json(
+                    {"error": "dispense failed", "detail": str(error)},
+                    status=500,
+                )
             return
 
         log.info("dispensed a treat")
-        self._send_json({"status": "dispensed"})
+        if wants_html:
+            self._send_html("Treat dispensed")
+        else:
+            self._send_json({"status": "dispensed"})
+
+    def _version(self) -> None:
+        """Answer the version of the installed package: text for the page, JSON otherwise."""
+        if self._wants_html():
+            self._send_html(html.escape(__version__))
+        else:
+            self._send_json({"version": __version__})
 
 
 def create_server(

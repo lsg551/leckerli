@@ -1,37 +1,68 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 
 <head>
     <title>Leckerli</title>
     <link rel="icon" href="data:,">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <!-- A failed dispense is answered with status 500. htmx ignores such answers
+         by default; this tells it to show them as well. -->
+    <meta name="htmx-config"
+          content='{"responseHandling":[{"code":"204","swap":false},{"code":"[23]..","swap":true},{"code":"[45]..","swap":true,"error":true},{"code":"...","swap":false}]}'>
+    <link rel="stylesheet" href="/app.css">
+    <script src="/vendor/htmx.min.js" defer></script>
 </head>
 
-<body>
-    <h1>Leckerli</h1>
+<body class="flex h-dvh flex-col items-center bg-white text-gray-900">
+    <h1 class="p-4 text-2xl font-bold">Leckerli</h1>
 
-    <div class="stream">
-        <img id="stream" src="/video" alt="Camera stream">
-        <div id="placeholder">Connecting to camera&hellip;</div>
-    </div>
+    <main class="flex min-h-0 w-full flex-1 flex-col items-center justify-center p-4 lg:flex-none">
+        <div class="relative aspect-4/3 min-h-0 w-full max-w-160 overflow-hidden rounded-xl bg-gray-200">
+            <img id="stream" src="/video" alt="Camera stream" class="absolute inset-0 h-full w-full object-contain">
+            <div id="placeholder" class="absolute inset-0 flex items-center justify-center text-gray-500">
+                Connecting to camera&hellip;
+            </div>
+        </div>
+    </main>
 
-    <form id="dispense">
-        <button type="submit">Dispense</button>
-    </form>
+    <footer class="flex w-full flex-col items-center gap-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div class="relative min-h-6 text-center leading-6" aria-live="polite">
+            <span id="busy" class="htmx-indicator absolute inset-0">Dispensing&hellip;</span>
+            <div id="message" class="break-words"></div>
+        </div>
+        <button id="dispense-button" type="button" hx-post="/api/dispense" hx-target="#message"
+                hx-indicator="#busy" hx-disabled-elt="this"
+                class="w-full max-w-80 cursor-pointer rounded-full bg-green-600 px-8 py-4 text-2xl font-semibold text-white hover:bg-green-500 disabled:cursor-not-allowed disabled:opacity-50">
+            Dispense
+        </button>
+        <p class="text-xs text-gray-400 has-[span:empty]:invisible">
+            leckerli v<span hx-get="/api/version" hx-trigger="load"></span>
+        </p>
+    </footer>
 
     <script>
         const stream = document.getElementById('stream');
         const placeholder = document.getElementById('placeholder');
 
-        // The stream is an MJPEG response; the img's load event fires once the
+       // The stream is an MJPEG response; the img's load event fires once the
         // first frame has been decoded.
         stream.addEventListener('load', () => {
             placeholder.hidden = true;
         });
 
-        stream.addEventListener('error', () => {
+        function showUnavailable() {
             placeholder.hidden = false;
             placeholder.textContent = 'Camera unavailable';
-        });
+        }
+
+        stream.addEventListener('error', showUnavailable);
+
+        // When the server refuses the stream, its answer can arrive before the
+        // line above has attached the listener, and the event is lost. An
+        // image that has finished without a picture has failed.
+        if (stream.complete && stream.naturalWidth === 0) {
+            showUnavailable();
+        }
 
         // The server ends a stream that nobody reads for 15 seconds, which
         // happens while the phone is in another app. Reconnect when the page
@@ -41,86 +72,7 @@
                 stream.src = '/video';
             }
         });
-
-        const button = document.querySelector('#dispense button');
-
-        document.getElementById('dispense').addEventListener('submit', function (event) {
-            event.preventDefault(); // prevent the form from reloading the page
-            // A second tap while the servo is still turning would fail.
-            if (button.disabled) {
-                return;
-            }
-            button.disabled = true;
-
-            fetch("/api/dispense", {
-                method: 'POST',
-            })
-                .then(async (response) => {
-                    const body = await response.json();
-                    if (!response.ok) {
-                        // e.g. {"error": "dispense failed", "detail": "pwm is not enabled"}
-                        throw new Error(body.detail || body.error);
-                    }
-                    alert('Treat dispensed!');
-                })
-                .catch(error => {
-                    console.error('Error:', error);
-                    alert('Dispensing failed: ' + error.message);
-                })
-                .finally(() => {
-                    button.disabled = false;
-                });
-        });
     </script>
 </body>
-
-<style>
-    body {
-        font: Arial, sans-serif;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-    }
-
-    .stream {
-        position: relative;
-        width: 640px;
-        max-width: 100%;
-    }
-
-    #stream {
-        width: 100%;
-        display: block;
-    }
-
-    #placeholder {
-        position: absolute;
-        inset: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: #eeeeee;
-        color: #555555;
-    }
-
-    #placeholder[hidden] {
-        display: none;
-    }
-
-    #dispense button {
-        font-size: 150%;
-        padding: 1.1em 1.6em;
-        margin-top: 1em;
-        background-color: #4CAF50;
-        border: none;
-        color: white;
-        cursor: pointer;
-        border-radius: 100px;
-    }
-
-    #dispense button:hover {
-        background-color: #32cd32;
-    }
-</style>
 
 </html>

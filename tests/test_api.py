@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import http.client
+import json
 import socket
 import threading
 from collections.abc import Iterator
@@ -8,8 +9,10 @@ from http.server import HTTPServer
 from pathlib import Path
 
 import pytest
+import structlog
 
 import leckerli.server.api as api
+from leckerli import __version__
 from leckerli import logging as log_config
 from leckerli.lib.camera import FrameSource
 from leckerli.server.api import create_server
@@ -59,10 +62,11 @@ def request(
     path: str,
     *,
     amount: int | None = None,
+    headers: dict[str, str] | None = None,
 ) -> tuple[int, str, bytes]:
     connection = http.client.HTTPConnection("localhost", port, timeout=5)
     try:
-        connection.request(method, path)
+        connection.request(method, path, headers=headers or {})
         response = connection.getresponse()
         content_type = response.headers.get("Content-Type", "")
         body = response.read(amount) if amount is not None else response.read()
@@ -130,6 +134,130 @@ def test_dispense_failure_returns_500(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert status == 500
     assert b"dispense failed" in body
+
+
+def test_dispense_answers_a_line_of_html_to_the_page(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(api.motor, "rotate", lambda *args, **kwargs: None)
+    port = start_server(None)
+
+    # htmx marks the requests of the page with this header.
+    status, content_type, body = request(
+        port, "POST", "/api/dispense", headers={"HX-Request": "true"}
+    )
+
+    assert status == 200
+    assert content_type.startswith("text/html")
+    assert body == b"Treat dispensed"
+
+
+def test_failed_dispense_shows_the_reason_and_a_folded_log(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("<pwm> is not enabled")
+
+    monkeypatch.setattr(api.motor, "rotate", boom)
+    port = start_server(None)
+
+    status, _, body = request(port, "POST", "/api/dispense", headers={"HX-Request": "true"})
+
+    assert status == 500
+    # The reason is the first line of the error text, escaped.
+    assert body.startswith(b"Dispensing failed: &lt;pwm&gt; is not enabled<details>")
+    assert b"<pwm>" not in body
+    # The folded box holds the traceback, which ends with the error.
+    assert b"<summary>Show the log</summary><pre>" in body
+    assert b"RuntimeError: &lt;pwm&gt; is not enabled\n</pre></details>" in body
+
+
+def test_failed_dispense_without_a_reason_shows_only_the_short_line(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError
+
+    monkeypatch.setattr(api.motor, "rotate", boom)
+    port = start_server(None)
+
+    status, _, body = request(port, "POST", "/api/dispense", headers={"HX-Request": "true"})
+
+    assert status == 500
+    assert body.startswith(b"Dispensing failed<details>")
+
+
+def test_failed_dispense_shows_only_the_first_line_of_the_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("pwm is not enabled\ncheck the cable")
+
+    monkeypatch.setattr(api.motor, "rotate", boom)
+    port = start_server(None)
+
+    status, _, body = request(port, "POST", "/api/dispense", headers={"HX-Request": "true"})
+
+    assert status == 500
+    # The reason is the first line only; the rest of the text is in the log box.
+    assert body.startswith(b"Dispensing failed: pwm is not enabled<details>")
+    assert b"check the cable" not in body.split(b"<pre>")[0]
+    assert body.endswith(b"RuntimeError: pwm is not enabled\ncheck the cable\n</pre></details>")
+
+
+def test_failed_dispense_is_logged_with_its_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("pwm is not enabled")
+
+    monkeypatch.setattr(api.motor, "rotate", boom)
+    port = start_server(None)
+
+    with structlog.testing.capture_logs() as logs:
+        request(port, "POST", "/api/dispense", headers={"HX-Request": "true"})
+
+    # The page shows only a short line, so the log is where the error lives.
+    entry = next(entry for entry in logs if entry["event"] == "dispense failed")
+    assert entry["error"] == "pwm is not enabled"
+    assert entry["exc_info"]
+
+
+def test_version_answers_json_to_a_program() -> None:
+    port = start_server(None)
+
+    status, content_type, body = request(port, "GET", "/api/version")
+
+    assert status == 200
+    assert content_type == "application/json"
+    assert json.loads(body) == {"version": __version__}
+
+
+def test_version_answers_the_number_to_the_page() -> None:
+    port = start_server(None)
+
+    status, content_type, body = request(
+        port, "GET", "/api/version", headers={"HX-Request": "true"}
+    )
+
+    assert status == 200
+    assert content_type.startswith("text/html")
+    assert body == __version__.encode()
+
+
+def test_page_loads_its_version_from_the_server() -> None:
+    port = start_server(None)
+
+    _, _, page = request(port, "GET", "/")
+
+    assert b'hx-get="/api/version"' in page
+
+
+def test_page_loads_its_stylesheet_and_htmx() -> None:
+    port = start_server(None)
+
+    _, _, page = request(port, "GET", "/")
+
+    for path in ("/app.css", "/vendor/htmx.min.js"):
+        assert path.encode() in page
+        status, _, _ = request(port, "GET", path)
+        assert status == 200
 
 
 def test_unknown_post_returns_405() -> None:
