@@ -4,6 +4,13 @@
 @source not "../leckerli/www/vendor";
 @source not "../leckerli/www/__init__.py";
 @source not "../leckerli/www/favicon.svg";
+/* Not the stylesheet Tailwind writes itself: its content would feed back into the next build. */
+@source not "../leckerli/www/app.css";
+
+@theme {
+    --text-2xs: 0.6875rem;
+    --text-2xs--line-height: calc(1 / 0.6875);
+}
 
 /* While a dispense runs, htmx marks the "Dispensing…" indicator as busy. The
    message of the previous dispense makes way for it. */

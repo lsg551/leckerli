@@ -20,7 +20,7 @@
         Leckerli
     </h1>
 
-    <main class="flex min-h-0 w-full flex-1 flex-col items-center justify-center p-4 lg:flex-none">
+    <main class="flex min-h-0 w-full flex-1 flex-col items-center justify-center p-4">
         <div class="relative aspect-4/3 min-h-0 w-full max-w-160 overflow-hidden rounded-xl bg-gray-200">
             <img id="stream" src="/video" alt="Camera stream" class="absolute inset-0 h-full w-full object-contain">
             <div id="placeholder" class="absolute inset-0 flex items-center justify-center text-gray-500">
@@ -29,17 +29,17 @@
         </div>
     </main>
 
-    <footer class="flex w-full flex-col items-center gap-3 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+    <footer class="flex w-full flex-col items-center gap-2 p-4 px-6 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <div class="relative min-h-6 text-center leading-6" aria-live="polite">
             <span id="busy" class="htmx-indicator absolute inset-0">Dispensing&hellip;</span>
             <div id="message" class="break-words"></div>
         </div>
         <button id="dispense-button" type="button" hx-post="/api/dispense" hx-target="#message"
                 hx-indicator="#busy" hx-disabled-elt="this"
-                class="w-full max-w-80 cursor-pointer rounded-full bg-green-600 px-8 py-4 text-2xl font-semibold text-white hover:bg-green-500 disabled:cursor-not-allowed disabled:opacity-50">
+                class="w-full sm:max-w-80 cursor-pointer rounded-full bg-green-600 px-8 py-4 text-2xl font-semibold text-white hover:bg-green-500 disabled:cursor-not-allowed disabled:opacity-50">
             Dispense
         </button>
-        <p class="text-xs text-gray-400 has-[span:empty]:invisible">
+        <p class="text-2xs text-gray-400 has-[span:empty]:invisible">
             leckerli v<span hx-get="/api/version" hx-trigger="load"></span>
         </p>
     </footer>
