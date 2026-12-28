@@ -59,7 +59,7 @@ function run_installer {
 # the source folder, so a mistake in packing them would only show on the Pi.
 function assert_web_ui {
     local file
-    for file in /opt/leckerli/lib/python3.*/site-packages/leckerli/www/{app.css,vendor/htmx.min.js}; do
+    for file in /opt/leckerli/lib/python3.*/site-packages/leckerli/www/{app.css,favicon.svg,apple-touch-icon.png,vendor/htmx.min.js}; do
         [ -f "$file" ] || fail "$file is missing from the installation"
     done
 }

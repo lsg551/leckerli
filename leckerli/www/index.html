@@ -3,7 +3,8 @@
 
 <head>
     <title>Leckerli</title>
-    <link rel="icon" href="data:,">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <!-- A failed dispense is answered with status 500. htmx ignores such answers
          by default; this tells it to show them as well. -->
@@ -14,7 +15,10 @@
 </head>
 
 <body class="flex h-dvh flex-col items-center bg-white text-gray-900">
-    <h1 class="p-4 text-2xl font-bold">Leckerli</h1>
+    <h1 class="flex items-center gap-3 p-4 text-2xl font-bold">
+        <img src="/favicon.svg" alt="" class="size-8">
+        Leckerli
+    </h1>
 
     <main class="flex min-h-0 w-full flex-1 flex-col items-center justify-center p-4 lg:flex-none">
         <div class="relative aspect-4/3 min-h-0 w-full max-w-160 overflow-hidden rounded-xl bg-gray-200">

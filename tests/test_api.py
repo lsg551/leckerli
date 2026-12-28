@@ -260,6 +260,21 @@ def test_page_loads_its_stylesheet_and_htmx() -> None:
         assert status == 200
 
 
+def test_page_loads_its_icons() -> None:
+    port = start_server(None)
+
+    _, _, page = request(port, "GET", "/")
+
+    for path, content_type in (
+        ("/favicon.svg", "image/svg+xml"),
+        ("/apple-touch-icon.png", "image/png"),
+    ):
+        assert path.encode() in page
+        status, served_type, _ = request(port, "GET", path)
+        assert status == 200
+        assert served_type == content_type
+
+
 def test_unknown_post_returns_405() -> None:
     port = start_server(None)
 
