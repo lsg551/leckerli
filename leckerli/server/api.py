@@ -86,6 +86,21 @@ class Handler(SimpleHTTPRequestHandler):
         """
         return "HX-Request" in self.headers
 
+    @override
+    def handle(self) -> None:
+        """Handle the requests on one connection.
+
+        A client that hangs up makes reading from or writing to the connection
+        fail. That is normal: a browser closes connections that it opened but
+        did not use, and a page that is closed while a dispense runs can no
+        longer take its answer. It is logged, instead of being printed as a
+        traceback by the server module.
+        """
+        try:
+            super().handle()
+        except ConnectionError as error:
+            log.debug("client hung up", client=self._client(), error=str(error))
+
     def _client(self) -> str:
         return f"{self.client_address[0]}:{self.client_address[1]}"
 

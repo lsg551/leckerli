@@ -13,7 +13,9 @@ from ..lib.camera import FrameSource
 
 log = structlog.get_logger(__name__)
 
-FIRST_FRAME_TIMEOUT_SECONDS = 10.0
+# How long the source may take for a frame: for the first one and for every
+# one after it, because a camera can be slow or pause, for example in the dark.
+FRAME_TIMEOUT_SECONDS = 10.0
 _POLL_SECONDS = 1.0
 
 
@@ -105,7 +107,7 @@ class StreamPublisher:
             SourceTimeoutError: If no frame arrives in time.
         """
         last = start
-        deadline = time.monotonic() + FIRST_FRAME_TIMEOUT_SECONDS
+        deadline = time.monotonic() + FRAME_TIMEOUT_SECONDS
 
         while True:
             with self._cond:
@@ -125,6 +127,9 @@ class StreamPublisher:
                     # stopped, then end on the next iteration.
                     frame = self._latest_frame
                     last = self._sequence
+                    # The time starts again with every frame, so that a short
+                    # pause later on does not end the stream.
+                    deadline = time.monotonic() + FRAME_TIMEOUT_SECONDS
                 elif self._thread is None:
                     # The consumer is gone (idle stop or exhausted source) and
                     # there is nothing left to deliver.

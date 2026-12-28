@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import contextlib
+import time
+from collections.abc import Generator
+from typing import override
 
 import pytest
 
+from leckerli.lib.camera import FrameSource
 from leckerli.server import stream as stream_module
 from leckerli.server.stream import (
     SourceError,
@@ -99,12 +103,45 @@ def test_source_failure_is_reported_to_the_subscriber() -> None:
 def test_first_frame_timeout_is_reported(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(stream_module, "FIRST_FRAME_TIMEOUT_SECONDS", 0.1)
+    monkeypatch.setattr(stream_module, "FRAME_TIMEOUT_SECONDS", 0.1)
     monkeypatch.setattr(stream_module, "_POLL_SECONDS", 0.02)
     publisher = StreamPublisher(SilentSource(delay=5.0), idle_timeout=0.05)
 
     with publisher.subscribe() as frames, pytest.raises(SourceTimeoutError):
         next(frames)
+
+
+def test_a_short_pause_between_frames_does_not_end_the_stream(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(stream_module, "FRAME_TIMEOUT_SECONDS", 0.6)
+    monkeypatch.setattr(stream_module, "_POLL_SECONDS", 0.02)
+
+    class PausingSource(FrameSource):
+        """Frames for longer than the timeout, then a pause shorter than it."""
+
+        @override
+        def frames(self) -> Generator[bytes, None, None]:
+            for number in range(3):
+                yield f"frame-{number + 1}".encode()
+                time.sleep(0.2)
+            time.sleep(0.25)
+            yield b"frame-4"
+            time.sleep(0.3)
+            yield b"frame-5"
+
+    publisher = StreamPublisher(PausingSource(), idle_timeout=0.05)
+
+    with publisher.subscribe() as frames:
+        received = []
+        for frame in frames:
+            received.append(frame)
+            if frame == b"frame-4":
+                break
+
+    # The pause came after the time the first frame was allowed; the frames
+    # before it kept the stream alive.
+    assert received == [b"frame-1", b"frame-2", b"frame-3", b"frame-4"]
 
 
 def test_exhausted_source_ends_the_stream() -> None:

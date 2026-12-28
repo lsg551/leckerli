@@ -48,32 +48,59 @@
         const stream = document.getElementById('stream');
         const placeholder = document.getElementById('placeholder');
 
-       // The stream is an MJPEG response; the img's load event fires once the
-        // first frame has been decoded.
+        // Every attempt asks for the stream with a new address. Asked for the
+        // same address again, a browser can drop the new stream while it still
+        // holds the old one.
+        let retryTimer = null;
+        let retryDelay = 3000;
+
+        function connect() {
+            clearTimeout(retryTimer);
+            retryTimer = null;
+            placeholder.hidden = false;
+            placeholder.textContent = 'Connecting to camera…';
+            stream.src = '/video?t=' + Date.now();
+        }
+
+        // When the image gets no picture, try again. Every further failed
+        // attempt waits twice as long, up to 30 seconds, so that a camera which
+        // stays unavailable is not started over and over. A hidden page waits
+        // until it is shown again.
+        function retry() {
+            // One failure can be reported twice: by the event and by the check
+            // below. Only the first report plans an attempt.
+            if (retryTimer !== null || document.visibilityState !== 'visible') {
+                return;
+            }
+            placeholder.hidden = false;
+            placeholder.textContent = 'Camera unavailable';
+            retryTimer = setTimeout(connect, retryDelay);
+            retryDelay = Math.min(retryDelay * 2, 30000);
+        }
+
+        // The stream is an MJPEG response; the img's load event fires once the
+        // first frame has been decoded. A picture arrived, so the next failed
+        // attempt is tried again after 3 seconds.
         stream.addEventListener('load', () => {
+            retryDelay = 3000;
             placeholder.hidden = true;
         });
 
-        function showUnavailable() {
-            placeholder.hidden = false;
-            placeholder.textContent = 'Camera unavailable';
-        }
+        stream.addEventListener('error', retry);
 
-        stream.addEventListener('error', showUnavailable);
-
-        // When the server refuses the stream, its answer can arrive before the
-        // line above has attached the listener, and the event is lost. An
-        // image that has finished without a picture has failed.
+        // The server's refusal can arrive before the line above attached the
+        // listener, and the event is lost. An image that has finished without
+        // a picture has failed.
         if (stream.complete && stream.naturalWidth === 0) {
-            showUnavailable();
+            retry();
         }
 
         // The server ends a stream that nobody reads for 15 seconds, which
-        // happens while the phone is in another app. Reconnect when the page
-        // is shown again.
+        // happens while the page is hidden or the phone is in another app.
+        // Connect again when the page is shown.
         document.addEventListener('visibilitychange', () => {
             if (document.visibilityState === 'visible') {
-                stream.src = '/video';
+                connect();
             }
         });
     </script>

@@ -3,6 +3,7 @@ from __future__ import annotations
 import http.client
 import json
 import socket
+import struct
 import threading
 from collections.abc import Iterator
 from http.server import HTTPServer
@@ -247,6 +248,26 @@ def test_page_loads_its_version_from_the_server() -> None:
     _, _, page = request(port, "GET", "/")
 
     assert b'hx-get="/api/version"' in page
+
+
+def test_a_client_that_hangs_up_prints_no_traceback(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    port = start_server(None)
+
+    with structlog.testing.capture_logs() as logs:
+        connection = socket.create_connection(("localhost", port))
+        # A zero linger time resets the connection instead of closing it
+        # politely, as a browser does with a connection it does not use.
+        connection.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+        connection.close()
+        assert wait_until(lambda: any(entry["event"] == "client hung up" for entry in logs))
+
+    # Python's server module prints a traceback for such an error by default.
+    assert capsys.readouterr().err == ""
+    # The server goes on working.
+    status, _, _ = request(port, "GET", "/")
+    assert status == 200
 
 
 def test_page_loads_its_stylesheet_and_htmx() -> None:
