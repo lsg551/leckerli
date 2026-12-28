@@ -9,7 +9,10 @@
 #       Runs the installer attached to the published release <tag> of the real
 #       repository. PRERELEASE=true tells it that the release is a pre-release.
 #
-# <wheel> is the file name of the wheel that is expected to be installed.
+# <wheel> is the file name of the wheel built from the working tree. In the
+# mode `fake` the copy of the API also offers the older release v0.0.0 with the
+# wheel leckerli-0.0.0-py3-none-any.whl (see run.sh); the installer is tested
+# upgrading from it.
 
 set -euo pipefail
 
@@ -93,8 +96,13 @@ function expect_success {
 function expect_failure {
     run_installer "$1"
     [ "$INSTALLED" -ne 0 ] || fail "the installer accepted LECKERLI_VERSION='$1'"
-    grep -qF -- "$2" <<<"$OUTPUT" || fail "the installer did not say: $2"
+    expect_message "$2"
     OUTPUT=""
+}
+
+# expect_message checks that the last installer run said $1 somewhere in its output.
+function expect_message {
+    grep -qF -- "$1" <<<"$OUTPUT" || fail "the installer did not say: $1"
 }
 
 # stub_pi stands in for what only a Raspberry Pi has: the PWM overlay, systemd
@@ -146,15 +154,23 @@ function test_fake {
     done
     export LECKERLI_API="http://localhost:$port/repos/lsg551/leckerli"
 
-    echo "== The latest stable release"
-    expect_success "" "$VERSION"
+    echo "== A fresh installation of v0.0.0"
+    expect_success 0.0.0 0.0.0
+    expect_message "Installation of v0.0.0 completed!"
+    # `leckerli service install` of this working tree must not log.
+    if grep -q 'service installed' <<<"$OUTPUT"; then
+        fail "the installer printed a log line of 'leckerli service install'"
+    fi
     echo "$OUTPUT"
 
-    echo "== LECKERLI_VERSION=v1.2.3, over the existing installation"
-    expect_success v1.2.3 "$VERSION"
+    echo "== The latest stable release, over the existing installation"
+    expect_success "" "$VERSION"
+    expect_message "Updated leckerli from 0.0.0 to ${VERSION}!"
+    echo "$OUTPUT" | tail -6
 
-    echo "== LECKERLI_VERSION=1.2.3-beta.1, a pre-release"
+    echo "== LECKERLI_VERSION=1.2.3-beta.1, the installed version again"
     expect_success 1.2.3-beta.1 "$VERSION"
+    expect_message "Installation of v1.2.3-beta.1 completed!"
 
     # The container has no PWM, so every run loads the overlay again. The line
     # that loads it at every start of the Pi must still be added only once.

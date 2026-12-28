@@ -15,10 +15,6 @@ import sys
 from importlib.resources import files
 from pathlib import Path
 
-import structlog
-
-log = structlog.get_logger(__name__)
-
 UNIT_NAME = "leckerli.service"
 UNIT_PATH = Path("/etc/systemd/system") / UNIT_NAME
 MOTD_PATH = Path("/etc/update-motd.d/01-leckerli")
@@ -105,7 +101,6 @@ def install() -> None:
     # here, and that must not leave the service disabled.
     MOTD_PATH.write_text(_render_motd())
     MOTD_PATH.chmod(0o755)
-    log.info("service installed", unit=str(UNIT_PATH))
 
 
 def uninstall() -> None:
@@ -115,7 +110,6 @@ def uninstall() -> None:
     MOTD_PATH.unlink(missing_ok=True)
 
     if not UNIT_PATH.exists():
-        log.info("service not installed", unit=str(UNIT_PATH))
         return
 
     # Best effort: the unit may not be loaded or enabled, but the file still
@@ -124,7 +118,6 @@ def uninstall() -> None:
     UNIT_PATH.unlink(missing_ok=True)
     _systemctl("daemon-reload")
     _systemctl("reset-failed", UNIT_NAME, check=False)
-    log.info("service removed", unit=str(UNIT_PATH))
 
 
 def dispatch(action: str) -> None:

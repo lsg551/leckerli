@@ -130,10 +130,23 @@ fi
 step "Installing python3-picamera2, python3-gpiozero and python3-venv"
 apt-get -qq install -y python3-picamera2 python3-gpiozero python3-venv
 
+# installed_version prints the version of the leckerli in /opt/leckerli as the
+# package names it (`0.1.0b4`); `leckerli --version` prints `leckerli <version>`.
+function installed_version {
+  local version
+  version="$(/opt/leckerli/bin/leckerli --version)" || return
+  echo "${version#leckerli }"
+}
+
+# Empty when leckerli is not installed (or cannot start). Its errors are
+# dropped only here: after the installation they must show.
+OLD="$(installed_version 2>/dev/null || true)"
+
 step "Installing leckerli into /opt/leckerli"
 python3 -m venv --system-site-packages /opt/leckerli
 /opt/leckerli/bin/pip -q install --upgrade pip
 /opt/leckerli/bin/pip -q install "$WORK/$WHEEL_NAME"
+NEW="$(installed_version)"
 
 step "Installing and starting the leckerli service"
 /opt/leckerli/bin/leckerli service install
@@ -141,7 +154,12 @@ step "Installing and starting the leckerli service"
 # ==================== Finalize ====================
 
 echo
-echo "Installation of ${TAG} completed!"
+if [ -n "$OLD" ] && [ "$OLD" != "$NEW" ]; then
+  # "Updated", not "Upgraded": LECKERLI_VERSION can also name an older release.
+  echo "Updated leckerli from ${OLD} to ${NEW}!"
+else
+  echo "Installation of ${TAG} completed!"
+fi
 echo
 echo "Everything should be up and running now. The web interface is available at:"
 echo "    http://leckerli.local"

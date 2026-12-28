@@ -46,6 +46,13 @@ trap 'rm -rf "$WORK"' EXIT
 uv build --wheel --out-dir "$WORK/dist"
 WHEEL="$(basename "$WORK"/dist/*.whl)"
 
+# A second wheel with a lower version stands in for an older release, so that
+# the installer can be tested upgrading from it. setuptools-scm takes this
+# version from the variable instead of git.
+rm -rf build/lib
+SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 uv build --wheel --out-dir "$WORK/dist"
+OLD_WHEEL=leckerli-0.0.0-py3-none-any.whl
+
 # The folder stands in for GitHub, and Python's built-in web server serves it
 # in the container: the answer of the API for each release, and the wheel at
 # the address the answer names. The tags are fixed: a working tree without a
@@ -54,12 +61,17 @@ shopt -s nullglob
 API_PATH=/repos/lsg551/leckerli/releases
 DOWNLOAD_PATH=/lsg551/leckerli/releases/download
 mkdir -p "$WORK/www$API_PATH/tags"
-for tag in v1.2.3 v1.2.3-beta.1 v99.0.0; do
+for tag in v1.2.3 v1.2.3-beta.1 v0.0.0 v99.0.0; do
   dir="$WORK/www$DOWNLOAD_PATH/$tag"
   mkdir -p "$dir"
-  # The release v99.0.0 has no wheel.
-  if [ "$tag" != v99.0.0 ]; then
-    cp "$WORK/dist/$WHEEL" "$dir"
+  # The release v99.0.0 has no wheel, v0.0.0 has the older one.
+  case "$tag" in
+    v99.0.0) wheel="" ;;
+    v0.0.0) wheel="$OLD_WHEEL" ;;
+    *) wheel="$WHEEL" ;;
+  esac
+  if [ -n "$wheel" ]; then
+    cp "$WORK/dist/$wheel" "$dir"
   fi
   assets=""
   for file in "$dir"/*; do

@@ -218,5 +218,4 @@ def run(argv: list[str] | None = None) -> None:
         )
         _cmd_serve(args)
     else:
-        log_config.configure()
         service.dispatch(args.action)
