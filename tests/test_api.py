@@ -189,15 +189,17 @@ def test_video_is_not_kept(tmp_path: Path) -> None:
 def test_a_request_with_a_bad_version_is_answered_with_400(tmp_path: Path) -> None:
     port = start_server(None, tmp_path)
 
-    # The server refuses this before it has read a path from the request.
+    # The server refuses this before it has read a path from the request. Some
+    # Python versions answer a request without a known version without a status
+    # line and headers, so only the answer itself can be checked.
     with socket.create_connection(("localhost", port), timeout=5) as connection:
         connection.sendall(b"GET / FOO\r\n\r\n")
-        response = connection.recv(1024)
+        with connection.makefile("rb") as stream:
+            response = stream.read()
 
-    status_line, headers = response.split(b"\r\n", 1)
-
-    assert b" 400 " in status_line
-    assert b"Cache-Control: no-cache" in headers
+    assert b"400" in response
+    # The server went on serving after that answer.
+    assert request(port, "GET", "/")[0] == 200
 
 
 def test_video_without_a_source_returns_503(tmp_path: Path) -> None:
@@ -681,6 +683,24 @@ def test_another_website_may_not_change_the_device(
     # Nothing was dispensed and nothing was stored.
     assert calls == []
     assert api.Handler.settings.current == Settings(camera_idle_timeout=0.2)
+
+
+def test_a_refused_request_with_a_large_body_still_gets_its_answer(tmp_path: Path) -> None:
+    # The server must read the body before it closes the connection. A large
+    # one does not arrive together with the headers, so without that the
+    # connection is cut off and the client sees an error instead of the answer.
+    port = start_server(None, tmp_path)
+
+    status, _, body = request(
+        port,
+        "PUT",
+        "/api/settings",
+        body=b"x" * (64 * 1024),
+        headers={"Origin": "http://evil.example"},
+    )
+
+    assert status == 403
+    assert body == b""
 
 
 def test_the_page_and_programs_may_change_the_device(

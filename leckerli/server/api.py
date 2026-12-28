@@ -225,8 +225,7 @@ class Handler(SimpleHTTPRequestHandler):
         another website (see `_from_another_site`).
         """
         if method != "GET" and self._from_another_site():
-            self.send_response(403)
-            self.end_headers()
+            self._refuse(403)
             return
 
         route = self._routes.get((method, urlparse(self.path).path))
@@ -235,8 +234,28 @@ class Handler(SimpleHTTPRequestHandler):
         elif method == "GET":
             super().do_GET()
         else:
-            self.send_response(405)
-            self.end_headers()
+            self._refuse(405)
+
+    def _refuse(self, status: int) -> None:
+        """Answer `status` without acting on the request, and drop its body.
+
+        A connection that is closed while the body of its request is not read
+        is cut off instead of closed, and the client then sees an error
+        instead of the answer. So the body is read first. One that is too
+        large is left unread, and a `Content-Length` that is no number counts
+        as none.
+
+        Args:
+            status: The status of the answer.
+        """
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            length = 0
+        if 0 <= length <= _MAX_BODY_BYTES:
+            self.rfile.read(length)
+        self.send_response(status)
+        self.end_headers()
 
     def _from_another_site(self) -> bool:
         """Tell whether a browser on another website sent this request.
