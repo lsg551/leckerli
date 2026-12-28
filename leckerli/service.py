@@ -1,4 +1,4 @@
-"""Install and remove the leckerli systemd unit and the login banner.
+"""Install and remove the leckerli systemd unit, the login banner and the link on the PATH.
 
 Both files ship inside the package (``leckerli/data/``) with placeholders.
 They are rendered from the interpreter that is currently running, so the
@@ -18,6 +18,8 @@ from pathlib import Path
 UNIT_NAME = "leckerli.service"
 UNIT_PATH = Path("/etc/systemd/system") / UNIT_NAME
 MOTD_PATH = Path("/etc/update-motd.d/01-leckerli")
+# The link that makes `leckerli` runnable by name.
+LINK_PATH = Path("/usr/local/bin/leckerli")
 SERVICE_ARGS = ("serve", "--camera")
 
 
@@ -83,8 +85,23 @@ def _systemctl(*args: str, check: bool = True) -> subprocess.CompletedProcess[st
     return result
 
 
+def _link_on_path() -> None:
+    """Link the leckerli command into /usr/local/bin, so it runs by its name.
+
+    An existing link is replaced. A file in its place is left alone, because
+    it could belong to the user.
+
+    Raises:
+        RuntimeError: If something that is not a link is in the way.
+    """
+    if LINK_PATH.exists() and not LINK_PATH.is_symlink():
+        raise RuntimeError(f"{LINK_PATH} is not a link; move it away to put leckerli on the PATH")
+    LINK_PATH.unlink(missing_ok=True)
+    LINK_PATH.symlink_to(_leckerli_executable())
+
+
 def install() -> None:
-    """Render the unit and the login banner, then enable and start the unit.
+    """Set the service up: unit, login banner, link on the PATH, and start the unit.
 
     Must run as root.
     """
@@ -97,17 +114,25 @@ def install() -> None:
     _systemctl("enable", UNIT_NAME)
     _systemctl("restart", UNIT_NAME)
 
-    # The banner comes last: a system without /etc/update-motd.d would fail
-    # here, and that must not leave the service disabled.
+    # The banner and the link come last: a system without /etc/update-motd.d
+    # or /usr/local/bin would fail here, and that must not leave the service
+    # disabled.
     MOTD_PATH.write_text(_render_motd())
     MOTD_PATH.chmod(0o755)
+    _link_on_path()
 
 
 def uninstall() -> None:
-    """Disable and delete the unit and the login banner. Idempotent; must run as root."""
+    """Remove the unit, the login banner and the link on the PATH.
+
+    Idempotent; must run as root.
+    """
     _require_root("removing the service")
 
     MOTD_PATH.unlink(missing_ok=True)
+    # Only a link goes: a file of that name is not ours.
+    if LINK_PATH.is_symlink():
+        LINK_PATH.unlink()
 
     if not UNIT_PATH.exists():
         return

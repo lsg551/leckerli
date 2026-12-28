@@ -161,6 +161,8 @@ function test_fake {
     if grep -q 'service installed' <<<"$OUTPUT"; then
         fail "the installer printed a log line of 'leckerli service install'"
     fi
+    # The installation makes `leckerli` runnable by its name.
+    [ "$(readlink /usr/local/bin/leckerli)" = /opt/leckerli/bin/leckerli ] || fail "leckerli is not linked into /usr/local/bin"
     echo "$OUTPUT"
 
     echo "== The latest stable release, over the existing installation"
@@ -185,6 +187,13 @@ function test_fake {
 
     echo "== A value that is no release version"
     expect_failure latest "is not a release version"
+
+    echo "== leckerli service uninstall, run by name"
+    printed="$(leckerli --version)"
+    [ "$printed" = "leckerli $VERSION" ] || fail "'leckerli --version' by name printed '$printed'"
+    leckerli service uninstall
+    [ ! -e /etc/systemd/system/leckerli.service ] || fail "the unit is still there after the uninstall"
+    [ ! -L /usr/local/bin/leckerli ] || fail "the link is still there after the uninstall"
 
     echo "PASS: the installer passed 6 runs against the copy of the GitHub API"
 }

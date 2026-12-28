@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -33,6 +34,13 @@ def unit_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def motd_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "01-leckerli"
     monkeypatch.setattr(service, "MOTD_PATH", path)
+    return path
+
+
+@pytest.fixture
+def link_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "leckerli"
+    monkeypatch.setattr(service, "LINK_PATH", path)
     return path
 
 
@@ -98,6 +106,7 @@ def test_systemctl_reports_stderr_on_failure(monkeypatch: pytest.MonkeyPatch) ->
 def test_install_writes_the_unit_and_banner_and_starts_the_service(
     unit_path: Path,
     motd_path: Path,
+    link_path: Path,
     systemctl_calls: list[tuple[str, ...]],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -108,6 +117,7 @@ def test_install_writes_the_unit_and_banner_and_starts_the_service(
     assert "ExecStart=/usr/bin/leckerli serve --camera" in unit_path.read_text()
     assert "/usr/bin/leckerli --version" in motd_path.read_text()
     assert motd_path.stat().st_mode & 0o777 == 0o755
+    assert os.readlink(link_path) == "/usr/bin/leckerli"
     assert systemctl_calls == [
         ("daemon-reload",),
         ("enable", service.UNIT_NAME),
@@ -134,6 +144,37 @@ def test_install_enables_the_service_even_if_the_banner_fails(
         ("enable", service.UNIT_NAME),
         ("restart", service.UNIT_NAME),
     ]
+
+
+def test_install_replaces_an_old_link(link_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    link_path.symlink_to("/old/leckerli")
+    monkeypatch.setattr(service, "_leckerli_executable", lambda: "/usr/bin/leckerli")
+
+    service._link_on_path()
+
+    assert os.readlink(link_path) == "/usr/bin/leckerli"
+
+
+def test_install_leaves_a_file_on_path_alone(link_path: Path) -> None:
+    link_path.write_text("the user's own script")
+
+    with pytest.raises(RuntimeError, match="is not a link"):
+        service._link_on_path()
+
+    assert link_path.read_text() == "the user's own script"
+
+
+def test_uninstall_removes_the_link_but_not_a_file(unit_path: Path, link_path: Path) -> None:
+    link_path.symlink_to("/opt/leckerli/bin/leckerli")
+
+    service.uninstall()
+
+    assert not link_path.is_symlink()
+
+    link_path.write_text("the user's own script")
+    service.uninstall()
+
+    assert link_path.read_text() == "the user's own script"
 
 
 def test_uninstall_is_idempotent(
