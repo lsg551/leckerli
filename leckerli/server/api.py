@@ -204,6 +204,18 @@ class Handler(SimpleHTTPRequestHandler):
         line = f"{self.address_string()} - - [{self.log_date_time_string()}] {format % args}"
         log.debug(line)
 
+    @override
+    def end_headers(self) -> None:
+        # Without a caching header a browser keeps a copy for as long as it
+        # sees fit and does not ask again, so an update of the device would
+        # not reach a browser that had the page before. `no-cache` keeps the
+        # copy but asks on every load whether the file changed; the answers
+        # of the API are never kept. A request with a bad request line is
+        # answered before it has a path.
+        is_api = urlparse(getattr(self, "path", "")).path.startswith("/api/")
+        self.send_header("Cache-Control", "no-store" if is_api else "no-cache")
+        super().end_headers()
+
     def _dispatch(self, method: str) -> None:
         """Call the method that `_routes` names for `method` and the path of the request.
 
@@ -278,7 +290,6 @@ class Handler(SimpleHTTPRequestHandler):
 
             self.send_response(200)
             self.send_header("Content-Type", "multipart/x-mixed-replace; boundary=frame")
-            self.send_header("Cache-Control", "no-cache")
             self.end_headers()
 
             log.info("video client connected", client=self._client())

@@ -3,7 +3,9 @@ from __future__ import annotations
 import dataclasses
 import http.client
 import json
+import os
 import re
+import shutil
 import socket
 import struct
 import threading
@@ -37,7 +39,11 @@ def _stop_servers() -> Iterator[None]:
 
 
 def start_server(
-    source: FrameSource | None, tmp_path: Path, settings: str = '{"camera_idle_timeout": 0.2}'
+    source: FrameSource | None,
+    tmp_path: Path,
+    settings: str = '{"camera_idle_timeout": 0.2}',
+    *,
+    www_dir: Path = WWW_DIR,
 ) -> int:
     """Start a server on an ephemeral loopback port.
 
@@ -51,6 +57,7 @@ def start_server(
         settings: The contents of the config file before the server starts.
             A camera nobody watches switches off quickly, so no test waits
             for it.
+        www_dir: The folder with the files of the pages.
 
     Returns:
         The port the server listens on.
@@ -61,7 +68,7 @@ def start_server(
         "localhost",
         0,
         settings=SettingsStore(config_file),
-        www_dir=WWW_DIR,
+        www_dir=www_dir,
         frame_source=source,
     )
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -90,6 +97,31 @@ def request(
         connection.close()
 
 
+def status_and_headers(
+    port: int, method: str, path: str, *, headers: dict[str, str] | None = None
+) -> tuple[int, dict[str, str]]:
+    """Send a request and return the status and the headers, by lower-case name.
+
+    The body is not read, so this works for the endless stream of `/video` too.
+
+    Args:
+        port: The port of the server.
+        method: The HTTP method.
+        path: The path of the request.
+        headers: The headers of the request.
+
+    Returns:
+        The status code and the headers of the response.
+    """
+    connection = http.client.HTTPConnection("localhost", port, timeout=5)
+    try:
+        connection.request(method, path, headers=headers or {})
+        response = connection.getresponse()
+        return response.status, {name.lower(): value for name, value in response.getheaders()}
+    finally:
+        connection.close()
+
+
 def test_serves_the_index_page(tmp_path: Path) -> None:
     port = start_server(None, tmp_path)
 
@@ -97,6 +129,75 @@ def test_serves_the_index_page(tmp_path: Path) -> None:
 
     assert status == 200
     assert b'id="stream"' in body
+
+
+@pytest.mark.parametrize(
+    "path", ["/", "/settings", "/app.css", "/vendor/htmx.min.js", "/favicon.svg"]
+)
+def test_page_files_are_asked_for_again_on_every_load(tmp_path: Path, path: str) -> None:
+    port = start_server(None, tmp_path)
+
+    status, headers = status_and_headers(port, "GET", path)
+
+    # Without the header a browser keeps a copy for as long as it sees fit,
+    # and an update of the device would not reach it.
+    assert status == 200
+    assert headers["cache-control"] == "no-cache"
+    assert "last-modified" in headers
+
+
+def test_an_unchanged_file_is_answered_with_304(tmp_path: Path) -> None:
+    port = start_server(None, tmp_path)
+    _, headers = status_and_headers(port, "GET", "/app.css")
+
+    # What a browser asks on every load.
+    status, _ = status_and_headers(
+        port, "GET", "/app.css", headers={"If-Modified-Since": headers["last-modified"]}
+    )
+
+    assert status == 304
+
+
+def test_a_file_that_was_updated_is_sent_again(tmp_path: Path) -> None:
+    # An update installs the files anew, and pip gives them the time of the
+    # installation: newer than the copy a browser holds.
+    www = tmp_path / "www"
+    shutil.copytree(WWW_DIR, www)
+    port = start_server(None, tmp_path, www_dir=www)
+    stylesheet = www / "app.css"
+    _, headers = status_and_headers(port, "GET", "/app.css")
+    newer = stylesheet.stat().st_mtime + 10
+    os.utime(stylesheet, (newer, newer))
+
+    status, updated = status_and_headers(
+        port, "GET", "/app.css", headers={"If-Modified-Since": headers["last-modified"]}
+    )
+
+    assert status == 200
+    assert updated["last-modified"] != headers["last-modified"]
+
+
+def test_video_is_not_kept(tmp_path: Path) -> None:
+    port = start_server(FakeSource(), tmp_path)
+
+    status, headers = status_and_headers(port, "GET", "/video")
+
+    assert status == 200
+    assert headers["cache-control"] == "no-cache"
+
+
+def test_a_request_with_a_bad_version_is_answered_with_400(tmp_path: Path) -> None:
+    port = start_server(None, tmp_path)
+
+    # The server refuses this before it has read a path from the request.
+    with socket.create_connection(("localhost", port), timeout=5) as connection:
+        connection.sendall(b"GET / FOO\r\n\r\n")
+        response = connection.recv(1024)
+
+    status_line, headers = response.split(b"\r\n", 1)
+
+    assert b" 400 " in status_line
+    assert b"Cache-Control: no-cache" in headers
 
 
 def test_video_without_a_source_returns_503(tmp_path: Path) -> None:
@@ -166,6 +267,23 @@ def test_dispense_answers_a_line_of_html_to_the_page(
     assert status == 200
     assert content_type.startswith("text/html")
     assert body == b"Treat dispensed"
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("GET", "/api/version"), ("GET", "/api/settings"), ("POST", "/api/dispense")],
+)
+def test_api_answers_are_never_kept(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, method: str, path: str
+) -> None:
+    monkeypatch.setattr(api.motor, "rotate", lambda *args, **kwargs: None)
+    port = start_server(None, tmp_path)
+
+    status, headers = status_and_headers(port, method, path)
+
+    assert status == 200
+    # The version and the settings would otherwise come from an old copy.
+    assert headers["cache-control"] == "no-store"
 
 
 def test_failed_dispense_shows_the_reason_and_a_folded_log(
