@@ -7,6 +7,7 @@ import pytest
 import structlog
 
 from leckerli import cli
+from leckerli.lib import camera, motor
 from leckerli.lib.camera import Picamera2Source, StdinMjpegSource
 from leckerli.settings import Settings, SettingsStore
 
@@ -18,6 +19,7 @@ def test_serve_defaults() -> None:
     assert args.port == 80
     assert args.camera is False
     assert args.camera_stdin is False
+    assert args.mock_servo is False
     assert args.config == cli.default_config_path()
     assert args.recordings_dir == cli.default_recordings_dir()
     assert args.log_level == "info"
@@ -105,6 +107,19 @@ def test_stdin_frame_source() -> None:
     args = cli._gather_args(["serve", "--camera-stdin"])
 
     assert isinstance(cli._build_frame_source(args), StdinMjpegSource)
+
+
+def test_a_camera_on_stdin_without_ffmpeg_is_logged(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(camera.shutil, "which", lambda name: None)
+
+    with structlog.testing.capture_logs() as logs:
+        source = cli._build_frame_source(cli._gather_args(["serve", "--camera-stdin"]))
+
+    assert isinstance(source, StdinMjpegSource)
+    assert not source.can_record
+    assert [entry["event"] for entry in logs] == [
+        "ffmpeg is not installed, so the camera on stdin cannot be recorded"
+    ]
 
 
 def test_missing_picamera2_fails_fast(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -213,3 +228,23 @@ def test_serve_passes_the_options_to_the_server(
         "served": True,
         "closed": True,
     }
+
+
+def test_the_mock_servo_replaces_the_servo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    class FakeServer:
+        def serve_forever(self) -> None:
+            pass
+
+        def server_close(self) -> None:
+            pass
+
+    monkeypatch.setattr(cli, "create_server", lambda *args, **kwargs: FakeServer())
+    # Whatever the flag does, the servo is the real one again after the test.
+    monkeypatch.setattr(motor, "Servo", object)
+    argv = ["serve", "--config", str(tmp_path / "config.json")]
+
+    cli.run(argv)
+    assert motor.Servo is object
+
+    cli.run([*argv, "--mock-servo"])
+    assert motor.Servo is motor.MockServo

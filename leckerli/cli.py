@@ -13,6 +13,7 @@ import structlog
 
 from . import __version__, service
 from . import logging as log_config
+from .lib import motor
 from .lib.camera import VIDEO_BITRATE, Camera, FrameSource, Picamera2Source, StdinMjpegSource
 from .server.api import create_server
 from .settings import SettingsStore, default_config_path, default_recordings_dir
@@ -68,6 +69,11 @@ def _gather_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--camera-stdin",
         action="store_true",
         help="read an MJPEG stream from stdin (debugging)",
+    )
+    parser.add_argument(
+        "--mock-servo",
+        action="store_true",
+        help="dispense with a servo that is not there: it turns in the log only (development)",
     )
     parser.add_argument(
         "--config",
@@ -159,7 +165,11 @@ def _build_frame_source(args: argparse.Namespace) -> FrameSource | None:
         return None
 
     if args.camera_stdin:
-        return StdinMjpegSource()
+        source = StdinMjpegSource()
+        if not source.can_record:
+            # The page then says that no camera is connected; here it says why.
+            log.warning("ffmpeg is not installed, so the camera on stdin cannot be recorded")
+        return source
 
     try:
         picamera2: Any = importlib.import_module("picamera2")
@@ -194,6 +204,9 @@ def _build_frame_source(args: argparse.Namespace) -> FrameSource | None:
 
 
 def _cmd_serve(args: argparse.Namespace) -> None:
+    if args.mock_servo:
+        # The tests replace the servo the same way.
+        motor.Servo = motor.MockServo
     log.info(
         "starting leckerli",
         version=__version__,
@@ -201,6 +214,7 @@ def _cmd_serve(args: argparse.Namespace) -> None:
         port=args.port,
         camera=args.camera,
         camera_stdin=args.camera_stdin,
+        mock_servo=args.mock_servo,
     )
 
     frame_source = _build_frame_source(args)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import ClassVar
 
 import pytest
+import structlog
 
 from leckerli.lib import motor
 
@@ -77,3 +78,15 @@ def test_rotate_stops_the_servo_even_when_it_fails(servos: list[FakeServo]) -> N
 
     assert servos[0].detached
     assert servos[0].closed
+
+
+def test_the_mock_servo_turns_in_the_log_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(motor, "Servo", motor.MockServo)
+    monkeypatch.setattr(motor.time, "sleep", lambda seconds: None)
+
+    with structlog.testing.capture_logs() as logs:
+        motor.rotate(1.0, 2.0, pin=18, min_pulse_width=0.001, max_pulse_width=0.002)
+
+    assert [(entry["event"], entry["pin"], entry["speed"]) for entry in logs] == [
+        ("mock servo turns", 18, 1.0)
+    ]

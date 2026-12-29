@@ -1,11 +1,15 @@
 from __future__ import annotations
 
 import io
+import itertools
+import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from leckerli.lib import camera
 from leckerli.lib.camera import Picamera2Source, StdinMjpegSource
 from tests.helpers import FAKE_ENCODER_FACTORY, FAKE_OUTPUT_FACTORY, FakeCamera
 
@@ -143,9 +147,133 @@ def test_probe_creates_and_closes_the_camera() -> None:
     assert camera.closed
 
 
-def test_the_stdin_source_cannot_record() -> None:
+class FakeProcess:
+    """Stands in for the FFmpeg process of a recording.
+
+    `outcome` is what `wait` ends with: the status of FFmpeg, or the error it
+    raises.
+    """
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        self.args = args
+        self.kwargs = kwargs
+        self.stdin = io.BytesIO()
+        self.waited = False
+        self.returncode: int | None = None
+        self.outcome: int | Exception = 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        self.waited = True
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        self.returncode = self.outcome
+        return self.outcome
+
+
+@pytest.fixture
+def ffmpeg(monkeypatch: pytest.MonkeyPatch) -> list[FakeProcess]:
+    """FFmpeg as far as the stdin source is concerned.
+
+    It is found on the PATH, and the process of a recording is a stand-in
+    that collects what goes to FFmpeg. The tests need no FFmpeg.
+
+    Returns:
+        The processes that were started, in order.
+    """
+    processes: list[FakeProcess] = []
+
+    def popen(*args: object, **kwargs: object) -> FakeProcess:
+        processes.append(FakeProcess(*args, **kwargs))
+        return processes[-1]
+
+    monkeypatch.setattr(camera.shutil, "which", lambda name: "/usr/bin/ffmpeg")
+    monkeypatch.setattr(camera.subprocess, "Popen", popen)
+    return processes
+
+
+FRAME = b"\xff\xd8one\xff\xd9"
+
+
+@pytest.fixture
+def stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stdin that holds three frames."""
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(FRAME * 3)))
+
+
+def test_the_stdin_source_records_through_ffmpeg(ffmpeg: list[FakeProcess], stream: None) -> None:
+    source = StdinMjpegSource()
+    assert source.can_record
+    clip = Path("clip.mp4.part")
+
+    frames = source.frames()
+    # Before the recording nothing goes to FFmpeg.
+    next(frames)
+    source.start_recording(clip)
+    assert list(frames) == [FRAME, FRAME]
+    (process,) = ffmpeg
+    # The frames since the recording started went to FFmpeg ...
+    assert process.stdin.getvalue() == FRAME * 2
+    source.stop_recording()
+    # Stopping again is harmless.
+    source.stop_recording()
+    # ... and the end of its input is what ends the video.
+    assert process.stdin.closed
+    assert process.waited
+
+    options = StdinMjpegSource.ENCODER_OPTIONS
+    assert process.args == (["/usr/bin/ffmpeg", *options, str(clip)],)
+    assert process.kwargs == {"stdin": subprocess.PIPE}
+    # The name of the file says no format, the frames are timed by their
+    # arrival, and every frame keeps its time: the video holds the stream.
+    assert options[-2:] == ("-f", "mp4")
+    assert ("-use_wallclock_as_timestamps", "1") in itertools.pairwise(options)
+    assert ("-fps_mode", "passthrough") in itertools.pairwise(options)
+
+
+def test_the_stdin_source_cannot_record_without_ffmpeg(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(camera.shutil, "which", lambda name: None)
     source = StdinMjpegSource()
 
-    assert source.can_record is False
-    with pytest.raises(RuntimeError, match="StdinMjpegSource cannot record"):
+    assert not source.can_record
+    with pytest.raises(RuntimeError, match="ffmpeg is not installed"):
         source.start_recording(Path("clip.mp4.part"))
+
+
+@pytest.mark.parametrize(
+    ("outcome", "message"),
+    [
+        (1, "ffmpeg exited with status 1"),
+        (subprocess.TimeoutExpired("ffmpeg", 10.0), "ffmpeg did not finish the video file"),
+    ],
+    ids=["ffmpeg failed", "ffmpeg did not finish"],
+)
+def test_a_recording_fails_when_ffmpeg_does(
+    ffmpeg: list[FakeProcess], stream: None, outcome: int | Exception, message: str
+) -> None:
+    source = StdinMjpegSource()
+    frames = source.frames()
+    next(frames)
+    source.start_recording(Path("clip.mp4.part"))
+
+    # The recording says that it failed, as one through the camera does, and
+    # the stream goes on.
+    ffmpeg[0].outcome = outcome
+    with pytest.raises(RuntimeError, match=message):
+        source.stop_recording()
+    assert next(frames) == FRAME
+
+
+def test_the_stream_goes_on_when_ffmpeg_has_ended(ffmpeg: list[FakeProcess], stream: None) -> None:
+    source = StdinMjpegSource()
+    frames = source.frames()
+    next(frames)
+    source.start_recording(Path("clip.mp4.part"))
+
+    # FFmpeg is gone: writes to it fail, as to a broken pipe.
+    ffmpeg[0].stdin.close()
+    assert list(frames) == [FRAME, FRAME]
+
+    # The recording says that it failed when it ends.
+    ffmpeg[0].outcome = 1
+    with pytest.raises(RuntimeError, match="status 1"):
+        source.stop_recording()
