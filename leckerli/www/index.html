@@ -47,17 +47,20 @@
     </main>
 
     <footer class="flex w-full flex-col items-center gap-2 p-4 px-6 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        <div class="relative min-h-6 text-center leading-6" aria-live="polite">
-            <span id="busy" class="htmx-indicator absolute inset-0">Dispensing&hellip;</span>
-            <div id="message" class="break-words"></div>
-        </div>
+        <!-- A failed dispense puts its reason here, with its log. One that worked says
+             nothing: the Dispense button said "Dispensing…" while it ran (see the
+             stylesheet). The line keeps its height, so that a message does not
+             move the buttons. -->
+        <div id="message" class="min-h-6 text-center leading-6 break-words" aria-live="polite"></div>
         <div class="flex w-full items-center gap-3 sm:justify-center">
             <button id="record" type="button" title="Start a recording" aria-label="Start a recording"
                     hx-get="/api/recording" hx-trigger="load" hx-swap="none" disabled hidden></button>
+            <!-- While the request of the button runs, htmx gives it its class; the
+                 stylesheet then shows the second text in place of the first. -->
             <button id="dispense-button" type="button" hx-post="/api/dispense" hx-target="#message"
-                    hx-indicator="#busy" hx-disabled-elt="this"
+                    hx-disabled-elt="this"
                     class="min-w-0 flex-1 cursor-pointer rounded-full bg-green-600 px-8 py-4 text-2xl font-semibold text-white hover:bg-green-500 disabled:cursor-not-allowed disabled:opacity-50 sm:max-w-80">
-                Dispense
+                <span id="dispense-label">Dispense</span><span id="dispense-busy"><img id="dispense-spinner" src="/favicon.svg" alt="" class="me-2 inline-block size-6 animate-spin align-middle motion-reduce:animate-none">Dispensing&hellip;</span>
             </button>
         </div>
     </footer>
@@ -121,6 +124,32 @@
                 connect();
             }
         });
+
+        // The label of a running recording says how long it has run. The
+        // server sends the seconds that had passed when it answered
+        // (data-elapsed), and the page counts on from the moment the label
+        // arrived: the clock of this device plays no part, so it may be
+        // wrong. Every answer of the server brings a new label with a fresh
+        // number; when the recording has ended, the label comes without one
+        // and nothing is counted.
+        function countRecording() {
+            const label = document.getElementById('recording');
+            if (label === null || label.dataset.elapsed === undefined) {
+                return;
+            }
+            label.arrived ??= Date.now();
+            const seconds = Math.floor(
+                Number(label.dataset.elapsed) + (Date.now() - label.arrived) / 1000
+            );
+            document.getElementById('recording-time').textContent =
+                Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+        }
+
+        // Counted the moment a label arrives, and then every second.
+        new MutationObserver(countRecording).observe(document.getElementById('recording').parentElement, {
+            childList: true,
+        });
+        setInterval(countRecording, 1000);
     </script>
 </body>
 

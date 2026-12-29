@@ -92,6 +92,26 @@ def test_a_recording_writes_a_video_a_preview_and_its_details(tmp_path: Path) ->
     assert listed.has_poster
 
 
+def test_the_recorder_says_how_long_the_running_recording_has_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorder = make(tmp_path)
+    assert recorder.elapsed is None
+
+    # The count starts when the recording is accepted, on the wall clock.
+    wall = time.time()
+    monkeypatch.setattr(recorder_module.time, "time", lambda: wall)
+    assert recorder.start(Kind.MANUAL, 60) is None
+    assert recorder.elapsed == 0
+
+    wall += 65
+    assert recorder.elapsed == 65
+
+    recorder.stop()
+    wait_for_the_end(recorder)
+    assert recorder.elapsed is None
+
+
 def test_a_recording_switches_the_camera_on_when_nobody_watches(tmp_path: Path) -> None:
     source = FakeJpegSource()
     recorder = make(tmp_path, source)

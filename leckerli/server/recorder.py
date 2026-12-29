@@ -123,6 +123,9 @@ class Recorder:
         self._limit = 0
         self._kind: Kind | None = None
         self._deadline = 0.0
+        # When the running recording was accepted, on the wall clock: the label
+        # of the page counts from there.
+        self._started_at: float | None = None
         # True while the thread no longer records and only closes the video
         # file: nothing can be added to that recording.
         self._closing = False
@@ -281,6 +284,7 @@ class Recorder:
                 )
                 return Reason.FULL
             self._kind = kind
+            self._started_at = time.time()
             self._deadline = time.monotonic() + seconds
             self._stop.clear()
             self._thread = threading.Thread(
@@ -324,6 +328,17 @@ class Recorder:
         if self._kind is None:
             return 0.0
         return max(0.0, self._deadline - time.monotonic())
+
+    @property
+    def elapsed(self) -> float | None:
+        """How long the running recording has run, in seconds; None when none runs.
+
+        The count starts when the recording was accepted, before the camera
+        runs, so the video is a little shorter than this.
+        """
+        if self._started_at is None:
+            return None
+        return time.time() - self._started_at
 
     def _space(self) -> tuple[int, int]:
         """Give the bytes the folder holds, and the bytes free on the card."""
@@ -377,6 +392,7 @@ class Recorder:
         finally:
             with self._lock:
                 self._kind = None
+                self._started_at = None
                 self._closing = False
 
     def _write(self, part: Path, poster: Path, room: int) -> float | None:

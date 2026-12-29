@@ -233,7 +233,11 @@ class Handler(SimpleHTTPRequestHandler):
                 log.info("video client disconnected", client=self._client())
 
     def _dispense(self) -> None:
-        """Dispense a treat and answer the page with HTML to show, or JSON."""
+        """Dispense a treat; a program gets JSON, the page only what a recording updates on it.
+
+        The page says nothing about a dispense that worked: its button said
+        *Dispensing…* while it ran. A failed one gets its reason and its log.
+        """
         settings = self.settings.current
         # The recording starts before the servo, so that the clip holds the
         # dispense itself. It goes on after the answer; the page shows that it
@@ -258,9 +262,11 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
         log.info("dispensed a treat")
-        # A recording that runs updates the label and the button on the page.
+        # A recording that runs updates the label and the button on the page,
+        # out of band; otherwise the answer is empty, which clears the message
+        # of an earlier failure.
         state = self._recording_now()[0] if self.recorder.kind is not None else ""
-        self._answer(f"Treat dispensed{state}", {"status": "dispensed"})
+        self._answer(state, {"status": "dispensed"})
 
     def _recording_now(self) -> tuple[str, Reason | None, Reason | None]:
         """Build the label and the button, and say what keeps a recording from starting.

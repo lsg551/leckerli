@@ -235,20 +235,22 @@ def test_dispense_failure_returns_500(monkeypatch: pytest.MonkeyPatch, tmp_path:
     assert b"dispense failed" in body
 
 
-def test_dispense_answers_a_line_of_html_to_the_page(
+def test_a_dispense_that_worked_says_nothing_to_the_page(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(api.motor, "rotate", lambda *args, **kwargs: None)
     port = start_server(None, tmp_path)
 
-    # htmx marks the requests of the page with this header.
+    # htmx marks the requests of the page with this header. The button said
+    # "Dispensing…" while it ran; an empty answer clears the message of an
+    # earlier failure.
     status, content_type, body = request(
         port, "POST", "/api/dispense", headers={"HX-Request": "true"}
     )
 
     assert status == 200
     assert content_type.startswith("text/html")
-    assert body == b"Treat dispensed"
+    assert body == b""
 
 
 @pytest.mark.parametrize(
@@ -857,7 +859,8 @@ def test_the_state_of_a_recording_is_the_label_and_the_button_for_the_page(tmp_p
     port = start_server(FakeJpegSource(), tmp_path)
 
     # Nothing runs and dispenses are not recorded: an empty label, and a
-    # button that starts a recording.
+    # button that starts a recording. The dot of the label is drawn by the
+    # stylesheet.
     status, content_type, body = request(
         port, "GET", "/api/recording", headers={"HX-Request": "true"}
     )
@@ -865,7 +868,7 @@ def test_the_state_of_a_recording_is_the_label_and_the_button_for_the_page(tmp_p
     assert content_type.startswith("text/html")
     icon = CAMERA_ICON
     assert body == (
-        '<span id="recording" hx-swap-oob="true">● recording</span>'.encode()
+        b'<span id="recording" hx-swap-oob="true">recording</span>'
         + (
             BUTTON + ' hx-post="/api/recording" hx-swap="none" title="Start a recording"'
             ' aria-label="Start a recording">'
@@ -881,15 +884,18 @@ def test_the_state_of_a_recording_is_the_label_and_the_button_for_the_page(tmp_p
     _, _, body = request(port, "GET", "/api/recording", headers={"HX-Request": "true"})
     assert body.startswith(b'<span id="recording" hx-swap-oob="true" data-expected>')
 
-    # A recording by hand: the label blinks and asks the page to look again,
-    # after ten seconds at the most although the recording is meant to run
-    # for five minutes, because a recording can end earlier. The button stops it.
+    # A recording by hand: the label asks the page to look again, after ten
+    # seconds at the most although the recording is meant to run for five
+    # minutes, because a recording can end earlier. It says how long the
+    # recording has run, and the page counts on from that. The button stops it.
     status, _, body = request(port, "POST", "/api/recording", headers={"HX-Request": "true"})
     assert status == 200
-    assert body.startswith(
-        b'<span id="recording" hx-swap-oob="true" data-expected data-recording'
-        b' hx-get="/api/recording"'
-        b' hx-trigger="load delay:10s" hx-swap="none">'
+    assert re.match(
+        rb'<span id="recording" hx-swap-oob="true" data-expected data-recording'
+        rb' data-elapsed="\d+" hx-get="/api/recording"'
+        rb' hx-trigger="load delay:10s" hx-swap="none">recording'
+        rb' <span id="recording-time">\d:\d\d</span></span>',
+        body,
     )
     assert (
         BUTTON
@@ -901,14 +907,15 @@ def test_the_state_of_a_recording_is_the_label_and_the_button_for_the_page(tmp_p
     # Five minutes, less the moment that passed since it started.
     assert 295 < state_now["remaining"] <= 300
 
-    # A dispense during it is covered by it, and the button stays the one that stops the recording.
+    # A dispense during it is covered by it, and the answer carries the label
+    # and the button of the recording that still runs.
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(api.motor, "rotate", lambda *args, **kwargs: None)
     try:
         _, _, body = request(port, "POST", "/api/dispense", headers={"HX-Request": "true"})
     finally:
         monkeypatch.undo()
-    assert body.startswith(b"Treat dispensed")
+    assert body.startswith(b'<span id="recording" hx-swap-oob="true"')
     assert b'title="Stop the recording"' in body
 
     # Stopping ends it.
@@ -1010,12 +1017,16 @@ def test_a_dispense_records_a_clip(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 
     status, _, body = request(port, "POST", "/api/dispense", headers=PAGE)
 
-    # The answer says that a clip is written: the label blinks and asks the
-    # page to look again, and the button is greyed out while the encoder is busy.
+    # The answer carries the label and the button of the recording: the label
+    # asks the page to look again, and the button is greyed out while the
+    # encoder is busy.
     assert status == 200
-    assert body.startswith(
-        b'Treat dispensed<span id="recording" hx-swap-oob="true" data-expected data-recording'
-        b' hx-get="/api/recording" hx-trigger="load delay:1s" hx-swap="none">'
+    assert re.match(
+        rb'<span id="recording" hx-swap-oob="true" data-expected data-recording'
+        rb' data-elapsed="\d+" hx-get="/api/recording"'
+        rb' hx-trigger="load delay:1s" hx-swap="none">recording'
+        rb' <span id="recording-time">\d:\d\d</span></span>',
+        body,
     )
     assert BUTTON.encode() + b' disabled title="A dispense is being recorded">' in body
     # A program learns the same: a clip of a dispense runs, and one by hand
@@ -1197,7 +1208,7 @@ def test_a_dispense_with_a_full_folder_is_answered_without_a_recording(
         status, _, body = request(port, "POST", "/api/dispense", headers={"HX-Request": "true"})
 
     assert status == 200
-    assert body == b"Treat dispensed"
+    assert body == b""
     events = [entry["event"] for entry in logs]
     assert events.index("recording skipped") < events.index("dispensed a treat")
     assert len(clips(tmp_path)) == 1

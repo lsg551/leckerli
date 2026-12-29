@@ -27,6 +27,22 @@ playwright = pytest.importorskip("playwright.sync_api")
 
 expect = playwright.expect
 
+# The values a CSS property of an element takes over 1.3 seconds: a whole
+# cycle of its animation, and more than one. A single look could fall into any
+# phase of the animation. `pseudo` names a pseudo-element, or "" for the
+# element itself. Returns the values as a list.
+_VALUES_OVER_A_CYCLE = """([selector, pseudo, property]) => new Promise((done) => {
+    const seen = new Set();
+    const timer = setInterval(
+        () => seen.add(getComputedStyle(document.querySelector(selector), pseudo)[property]),
+        50,
+    );
+    setTimeout(() => {
+        clearInterval(timer);
+        done([...seen]);
+    }, 1300);
+})"""
+
 
 @pytest.fixture
 def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
@@ -66,16 +82,33 @@ def test_the_round_button_starts_and_stops_a_recording(page: Any) -> None:
 
     expect(page.locator("#recording")).to_be_visible()
     expect(page.locator("#record")).to_have_attribute("title", "Stop the recording")
+    # The button that stops the recording stays fully visible, over a whole
+    # cycle of any animation: it has to be aimed at.
+    assert page.evaluate(_VALUES_OVER_A_CYCLE, ["#record", "", "opacity"]) == ["1"]
 
     page.click("#record")
 
     expect(page.locator("#recording")).to_be_hidden()
 
-    page.click("#dispense-button")
-    expect(page.locator("#message")).to_have_text("Treat dispensed")
+
+def test_the_label_counts_how_long_the_recording_runs(page: Any) -> None:
+    # The time of the page is set from here on, so that no test has to wait.
+    page.clock.install()
+    page.reload()
+    expect(page.locator("#record")).to_be_enabled()
+
+    page.click("#record")
+
+    expect(page.locator("#recording-time")).to_have_text("0:00")
+
+    # Nine seconds later, by the clock of the page, which counts on from the
+    # number the server sent. Not more: after ten seconds the label asks the
+    # server again, whose clock did not move.
+    page.clock.fast_forward(9000)
+    expect(page.locator("#recording-time")).to_have_text("0:09")
 
 
-def test_the_label_shows_while_a_dispense_runs(
+def test_the_dispense_button_says_so_while_a_dispense_runs(
     page: Any, origin: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A dispense that is recorded, and a servo that takes a moment, as a real
@@ -89,15 +122,24 @@ def test_the_label_shows_while_a_dispense_runs(
     )
     urllib.request.urlopen(change).close()
     page.reload()
-    expect(page.locator("#record")).to_be_enabled()
+    expect(page.locator("#dispense-label")).to_be_visible()
+    expect(page.locator("#dispense-busy")).to_be_hidden()
 
     page.click("#dispense-button")
 
-    # The server answers when the dispense has ended. Until then, the label
-    # and the greyed button come from the page alone: htmx marks the busy text.
+    # Until the server answers, the button says so itself. The label of the
+    # recording that is expected and the greyed record button come from the
+    # page alone as well: htmx marks the Dispense button.
+    expect(page.locator("#dispense-label")).to_be_hidden()
+    expect(page.locator("#dispense-busy")).to_be_visible()
     expect(page.locator("#recording")).to_be_visible()
     expect(page.locator("#record")).to_have_css("opacity", "0.4")
-    expect(page.locator("#message")).to_have_text("Treat dispensed")
+
+    # After it ended nothing says that a treat was dispensed: the message stays
+    # empty and the button is itself again.
+    expect(page.locator("#dispense-label")).to_be_visible()
+    expect(page.locator("#dispense-busy")).to_be_hidden()
+    expect(page.locator("#message")).to_be_empty()
 
 
 def test_the_settings_page_saves_only_what_was_changed(

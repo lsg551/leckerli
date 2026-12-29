@@ -183,11 +183,14 @@ def recording_html(recorder: Recorder, *, manual: Reason | None, expected: bool)
     expected (`data-expected`). The server keeps the label on the page until
     the recording has ended: the label of a running recording asks the page
     to ask again when the recording should have ended, but after ten seconds
-    at the most, because a recording can end earlier. The button starts a
-    recording by hand, or stops it. It is hidden while such recordings are
-    turned off, unless a recording by hand runs, which it still stops. It is
-    disabled while a dispense is being recorded, the camera cannot record or
-    the folder is full. The look of both is set in styles/app.src.css.
+    at the most, because a recording can end earlier. It also says how long
+    the recording has run (`#recording-time`): the answer carries that many
+    seconds in `data-elapsed`, and the page counts on from there. The button
+    starts a recording by hand, or stops it. It is hidden while such
+    recordings are turned off, unless a recording by hand runs, which it
+    still stops. It is disabled while a dispense is being recorded, the camera
+    cannot record or the folder is full. The look of both is set in
+    styles/app.src.css, which also draws the dot in front of the label.
 
     Args:
         recorder: The recorder whose state to show.
@@ -202,13 +205,20 @@ def recording_html(recorder: Recorder, *, manual: Reason | None, expected: bool)
     label = '<span id="recording" hx-swap-oob="true"'
     if expected:
         label += " data-expected"
+    clock = ""
     if kind is not None:
         delay = min(_LABEL_POLL_SECONDS, max(1, math.ceil(recorder.remaining())))
+        # How long the recording has run at this moment. The recording may
+        # just have ended since its kind was read: then this says nothing.
+        elapsed = recorder.elapsed
+        seconds = int(elapsed) if elapsed is not None else 0
         label += (
-            f' data-recording hx-get="/api/recording" hx-trigger="load delay:{delay}s"'
+            f' data-recording data-elapsed="{seconds}"'
+            f' hx-get="/api/recording" hx-trigger="load delay:{delay}s"'
             ' hx-swap="none"'
         )
-    label += ">● recording</span>"
+        clock = f' <span id="recording-time">{seconds // 60}:{seconds % 60:02d}</span>'
+    label += f">recording{clock}</span>"
 
     button = '<button id="record" type="button" hx-swap-oob="true"'
     icon_name = "camera"

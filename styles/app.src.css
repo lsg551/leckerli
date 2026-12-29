@@ -18,9 +18,26 @@
     --color-biscuit-dark: #7a4518;
 }
 
-/* While a dispense runs, htmx marks the "Dispensing…" indicator as busy. The
-   message of the previous dispense makes way for it. */
-#busy.htmx-request + #message {
+/* While a dispense runs, htmx marks the Dispense button itself with its class:
+   it gives the class to the element that sends the request. The button then
+   says so in its own text, with the logo of the page turning in front of it.
+   "Dispense" leaves the button for the time, so that "Dispensing…" alone is
+   centred in it; the button keeps its size, which does not depend on its
+   text. The message of an earlier dispense makes way for the answer that
+   comes. */
+#dispense-busy {
+    display: none;
+}
+
+#dispense-button.htmx-request #dispense-label {
+    display: none;
+}
+
+#dispense-button.htmx-request #dispense-busy {
+    display: inline;
+}
+
+body:has(#dispense-button.htmx-request) #message {
     visibility: hidden;
 }
 
@@ -242,25 +259,37 @@
     accent-color: var(--color-green-600);
 }
 
-/* "● recording" below the picture of the main page, in small green text. The
-   server marks the label when a dispense will be recorded, so that it shows at
-   once while the Dispense button is busy, and keeps it on the page until the
-   recording has ended (see leckerli/server/html.py). While the button is
-   busy, htmx marks the "Dispensing…" text (hx-indicator) with its class; the
-   button itself gets none. */
+/* "● recording" below the picture of the main page, in the red of the button
+   while it records. The server marks the label when a dispense will be
+   recorded, so that it shows at once while the Dispense button is busy, and
+   keeps it on the page until the recording has ended (see
+   leckerli/server/html.py). The dot is drawn here and is the only part that
+   blinks: the word, and the time the recording has run, stay to be read. */
 #recording {
     visibility: hidden;
-    color: var(--color-green-600);
+    color: var(--color-red-600);
 }
 
 #recording[data-recording],
-body:has(#busy.htmx-request) #recording[data-expected] {
+body:has(#dispense-button.htmx-request) #recording[data-expected] {
     visibility: visible;
+}
+
+#recording::before {
+    content: "●";
+    margin-right: 0.3em;
     animation: blink 1s step-end infinite;
 }
 
+/* The time the recording has run: digits of one width, so that it does not
+   jitter from one second to the next. */
+#recording-time {
+    font-variant-numeric: tabular-nums;
+}
+
 /* The round button next to Dispense starts a recording by hand, or stops it.
-   The server sends it without classes. */
+   The server sends it without classes. At rest its icon has the grey of the
+   other icons of the page. */
 #record {
     display: inline-flex;
     align-items: center;
@@ -271,14 +300,14 @@ body:has(#busy.htmx-request) #recording[data-expected] {
     border: 2px solid var(--color-gray-300);
     border-radius: 9999px;
     background: var(--color-white);
-    color: var(--color-gray-700);
+    color: var(--color-gray-500);
 }
 
 #record:not(:disabled) {
     cursor: pointer;
 }
 
-#record:not(:disabled):hover {
+#record:not(:disabled):not([data-recording]):hover {
     background: var(--color-gray-100);
 }
 
@@ -292,19 +321,21 @@ body:has(#busy.htmx-request) #recording[data-expected] {
     display: none;
 }
 
-/* While it records, the button turns green and blinks, like the label. */
+/* While it records, the button turns red, as anything that records, with a
+   white icon. It does not move: the dot of the label blinks, and the button
+   has to look ready to be clicked at any moment. The grey of a hover at rest
+   would hide its white icon, hence the :not([data-recording]) above. */
 #record[data-recording] {
-    border-color: var(--color-green-600);
-    background: var(--color-green-600);
+    border-color: var(--color-red-600);
+    background: var(--color-red-600);
     color: var(--color-white);
-    animation: blink 1s step-end infinite;
 }
 
 /* It is greyed out while it cannot start a recording: while a dispense is
    being recorded, and at once while the Dispense button is busy and its
-   recording is expected (the busy text carries the class; see above). */
+   recording is expected (the button carries the class; see above). */
 #record:disabled,
-body:has(#busy.htmx-request):has(#recording[data-expected])
+body:has(#dispense-button.htmx-request):has(#recording[data-expected])
     #record:not([data-recording]) {
     cursor: not-allowed;
     opacity: 0.4;
@@ -316,10 +347,9 @@ body:has(#busy.htmx-request):has(#recording[data-expected])
     }
 }
 
-/* Somebody who asks for less motion gets a steady label and button. */
+/* Somebody who asks for less motion gets a steady dot. */
 @media (prefers-reduced-motion: reduce) {
-    #recording,
-    #record {
+    #recording::before {
         animation: none;
     }
 }
