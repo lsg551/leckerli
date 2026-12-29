@@ -11,6 +11,11 @@
 @theme {
     --text-2xs: 0.6875rem;
     --text-2xs--line-height: calc(1 / 0.6875);
+
+    /* The colours of the logo (leckerli/www/favicon.svg). */
+    --color-biscuit-light: #e0a04e;
+    --color-biscuit-mid: #9a5a22;
+    --color-biscuit-dark: #7a4518;
 }
 
 /* While a dispense runs, htmx marks the "Dispensing…" indicator as busy. The
