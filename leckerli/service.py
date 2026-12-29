@@ -121,6 +121,25 @@ def _link_on_path() -> None:
     LINK_PATH.symlink_to(_leckerli_executable())
 
 
+def _warn_without_hardware_watchdog() -> None:
+    """Warn when systemd does not pet the hardware watchdog.
+
+    Raspberry Pi OS turns it on by default: systemd resets the Pi when the
+    kernel stops running, so a Pi that hangs starts again by itself. The check
+    changes nothing of the system. Only an answer that names the watchdog as
+    off is reported; any other answer, or none, stays silent, because a
+    normal installation must not log.
+    """
+    answer = _systemctl("show", "--property=RuntimeWatchdogUSec", check=False)
+    setting = answer.stdout.strip().partition("=")[2]
+    if setting in {"0", "infinity", "off"}:
+        log.warning(
+            "the hardware watchdog of the system is off",
+            consequence="a Pi that hangs will not start again by itself",
+            see="docs/troubleshooting.md, The Pi froze",
+        )
+
+
 def install() -> None:
     """Set the service up: unit, login banner, link on the PATH, and start the unit.
 
@@ -129,6 +148,7 @@ def install() -> None:
     _require_root("installing the service")
     UNIT_PATH.write_text(_render_unit())
 
+    _warn_without_hardware_watchdog()
     _systemctl("daemon-reload")
     # `enable --now` leaves a running service alone, so an update would keep
     # the old code running. `restart` also starts a stopped service.

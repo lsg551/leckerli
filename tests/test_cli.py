@@ -230,6 +230,32 @@ def test_serve_passes_the_options_to_the_server(
     }
 
 
+def test_serve_tells_systemd_that_it_is_ready(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    order: list[str] = []
+
+    class FakeServer:
+        def serve_forever(self) -> None:
+            order.append("serving")
+
+        def server_close(self) -> None:
+            pass
+
+    def fake_create_server(*args: object, **kwargs: object) -> FakeServer:
+        order.append("server created")
+        return FakeServer()
+
+    monkeypatch.setattr(cli, "create_server", fake_create_server)
+    monkeypatch.setattr(cli.watchdog, "ready", lambda: order.append("ready"))
+    monkeypatch.setattr(cli.watchdog, "start", lambda: order.append("pings started"))
+
+    cli.run(["serve", "--config", str(tmp_path / "config.json")])
+
+    # systemd counts the service as started only once the port is taken.
+    assert order == ["server created", "ready", "pings started", "serving"]
+
+
 def test_the_mock_servo_replaces_the_servo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     class FakeServer:
         def serve_forever(self) -> None:

@@ -11,7 +11,7 @@ from typing import Any, cast
 
 import structlog
 
-from . import __version__, service
+from . import __version__, service, watchdog
 from . import logging as log_config
 from .lib import motor
 from .lib.camera import VIDEO_BITRATE, Camera, FrameSource, Picamera2Source, StdinMjpegSource
@@ -228,6 +228,11 @@ def _cmd_serve(args: argparse.Namespace) -> None:
         settings=SettingsStore(args.config),
         recordings_dir=args.recordings_dir,
     )
+
+    # systemd counts the service as started only now, and it starts the
+    # service again when the pings of the thread stop.
+    watchdog.ready()
+    watchdog.start()
 
     try:
         server.serve_forever()

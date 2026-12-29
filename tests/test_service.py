@@ -69,7 +69,6 @@ def test_render_unit_points_at_this_install(monkeypatch: pytest.MonkeyPatch) -> 
     )
     # No placeholder is left.
     assert "{" not in unit
-    assert "MemoryMax=448M" in unit
 
 
 def test_render_motd_reads_the_version_from_this_install(
@@ -125,6 +124,7 @@ def test_install_writes_the_unit_and_banner_and_starts_the_service(
     assert motd_path.stat().st_mode & 0o777 == 0o755
     assert os.readlink(link_path) == "/usr/bin/leckerli"
     assert systemctl_calls == [
+        ("show", "--property=RuntimeWatchdogUSec"),
         ("daemon-reload",),
         ("enable", service.UNIT_NAME),
         ("restart", service.UNIT_NAME),
@@ -146,10 +146,43 @@ def test_install_enables_the_service_even_if_the_banner_fails(
 
     assert unit_path.exists()
     assert systemctl_calls == [
+        ("show", "--property=RuntimeWatchdogUSec"),
         ("daemon-reload",),
         ("enable", service.UNIT_NAME),
         ("restart", service.UNIT_NAME),
     ]
+
+
+@pytest.mark.parametrize(
+    ("answer", "warns"),
+    [
+        ("RuntimeWatchdogUSec=1min\n", False),
+        ("RuntimeWatchdogUSec=infinity\n", True),
+        ("RuntimeWatchdogUSec=0\n", True),
+        # What `systemctl` answers when it cannot: nothing.
+        ("", False),
+    ],
+)
+def test_install_warns_when_the_hardware_watchdog_is_off(
+    unit_path: Path,
+    motd_path: Path,
+    link_path: Path,
+    answer: str,
+    warns: bool,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def fake_systemctl(*args: str, check: bool = True) -> Result:
+        return Result(stdout=answer if args[0] == "show" else "active")
+
+    monkeypatch.setattr(service, "_systemctl", fake_systemctl)
+    monkeypatch.setattr(service, "_leckerli_executable", lambda: "/usr/bin/leckerli")
+
+    with structlog.testing.capture_logs() as logs:
+        service.install()
+
+    assert unit_path.exists()
+    warnings = [entry["event"] for entry in logs if entry["log_level"] == "warning"]
+    assert warnings == (["the hardware watchdog of the system is off"] if warns else [])
 
 
 def test_install_replaces_an_old_link(link_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

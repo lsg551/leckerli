@@ -4,12 +4,25 @@ After=network.target
 
 [Service]
 ExecStart={exec_start}
+# The program says through leckerli.watchdog that it has started and that it
+# is alive. A service that hangs, or that the kernel slows down at its memory
+# limit so much that it cannot say so, is stopped and started again.
+Type=notify
+WatchdogSec=30
 Restart=always
 RestartSec=5
-# TODO: validate these limits in production on the Pi Zero; picamera2 frame
-# buffers may need more headroom. Lower once a real memory profile is known.
-MemoryHigh=384M
-MemoryMax=448M
+# The Pi Zero 2 W has 512 MB, of which Linux gets about 430 MB; the rest of the
+# system needs some 80 MB. Above MemoryHigh the kernel takes memory from the
+# service and slows it down; at MemoryMax it kills the process, and systemd
+# starts it again. The service never swaps: that would wear the SD card and
+# stall the camera.
+MemoryHigh=256M
+MemoryMax=320M
+MemorySwapMax=0
+# The watchdog stops the service by aborting the process, which would write
+# its memory to the card as a core dump: up to 320 MB, as often as the service
+# hangs. The log says what happened in a readable way instead.
+LimitCORE=0
 # libcamera, the camera library below picamera2, prints only errors. Its other
 # messages would fill the journal next to the program's own log.
 Environment=LIBCAMERA_LOG_LEVELS=*:ERROR
