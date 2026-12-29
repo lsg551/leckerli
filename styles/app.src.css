@@ -25,18 +25,21 @@
 }
 
 /* After a failed dispense the server puts <details>, <summary> and <pre> into
-   #message. They carry no classes, so their look is set here. The box is at
-   most a quarter of the screen high (and never more than 10rem), which keeps
-   the log small on a small screen. On a screen about 320 pixels high, the
-   button still moves down a little when the log is open. */
-#message summary {
+   #message; after settings could not be stored, into #settings-message. They
+   carry no classes, so their look is set here. The box is at most a quarter
+   of the screen high (and never more than 10rem), which keeps the log small
+   on a small screen. On a screen about 320 pixels high, the button still
+   moves down a little when the log is open. */
+#message summary,
+#settings-message summary {
     margin-top: 0.25rem;
     cursor: pointer;
     font-size: 0.875rem;
     color: var(--color-gray-500);
 }
 
-#message pre {
+#message pre,
+#settings-message pre {
     margin-top: 0.25rem;
     max-height: min(10rem, 25dvh);
     overflow: auto;
@@ -49,9 +52,10 @@
     overflow-wrap: break-word;
 }
 
-/* The settings form and the Restore defaults button come from the server
-   without classes as well. The form holds one group per subject, with a label
-   and an input for every setting, and the Save button. */
+/* The settings form comes from the server without classes as well. It holds
+   one group per subject, with a label and an input for every setting. The
+   buttons that save it are in the bar at the bottom of the page (see
+   #settings-bar). */
 #settings {
     display: grid;
     gap: 1.5rem;
@@ -79,6 +83,63 @@
     color: var(--color-gray-700);
 }
 
+/* The "i" after the title of a group opens the box that says what the group
+   is for (see leckerli/server/html.py). The popover of the browser opens and
+   closes it on a click or a tap, the script of the page on hover; the cursor
+   over the "i" is a question mark. The icon stays light until it is pointed
+   at or reached with the keyboard, and it is smaller where there is room to
+   aim. Its padding makes it easier to hit without showing. */
+#settings legend button[popovertarget] {
+    display: inline-flex;
+    vertical-align: middle;
+    margin-left: 0.25rem;
+    padding: 0.125rem;
+    border: 0;
+    border-radius: 9999px;
+    background: none;
+    color: var(--color-gray-400);
+    cursor: help;
+}
+
+#settings legend button[popovertarget]:is(:hover, :focus-visible) {
+    color: var(--color-gray-600);
+}
+
+#settings legend svg {
+    width: 1.125rem;
+    height: 1.125rem;
+}
+
+@media (min-width: 40rem) {
+    #settings legend svg {
+        width: 0.875rem;
+        height: 0.875rem;
+    }
+}
+
+/* The box opens under the "i" that opened it, starting at the "i" and as wide
+   as its text, over the first rows of the group. A popover is not laid out in
+   the page, so it is anchored to its button; a browser without that puts it in
+   the middle of the screen. Should it not fit, it is flipped up, or to the
+   left of the "i", or both. */
+#settings [popover] {
+    position: absolute;
+    inset: auto;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    width: fit-content;
+    max-width: min(28rem, calc(100vw - 9rem));
+    margin-block: 0.25rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--color-gray-200);
+    border-radius: var(--radius-md);
+    background: var(--color-white);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.1);
+    font-size: 0.875rem;
+    font-weight: 400;
+    color: var(--color-gray-700);
+}
+
 #settings label {
     display: flex;
     align-items: center;
@@ -96,7 +157,7 @@
     text-align: right;
 }
 
-#settings button {
+:is(#settings, #settings-bar) button {
     padding: 0.5rem 1rem;
     border-radius: 9999px;
     background: var(--color-gray-100);
@@ -104,7 +165,7 @@
     color: var(--color-gray-900);
 }
 
-#settings button:not(:disabled) {
+:is(#settings, #settings-bar) button:not(:disabled) {
     cursor: pointer;
 }
 
@@ -117,9 +178,59 @@
 
 /* Save is disabled until an input differs from the stored value (see
    settings.html); Restore defaults while the defaults are set. */
-#settings button:disabled {
+:is(#settings, #settings-bar) button:disabled {
     cursor: not-allowed;
     opacity: 0.5;
+}
+
+/* The buttons stand in a bar at the bottom of the screen, as Dispense does on
+   the main page, so that Save is always in reach. The bar stays at the bottom
+   while the page is scrolled, and keeps clear of the home indicator of an
+   iPhone. Save takes the room that Restore defaults leaves. */
+#settings-bar {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    padding: 0.5rem 0 max(1rem, env(safe-area-inset-bottom));
+    background: var(--color-white);
+}
+
+#settings-actions {
+    display: flex;
+    gap: 0.75rem;
+}
+
+#save {
+    flex: 1;
+}
+
+/* An enabled Save asks for the save as Restore defaults warns: in a light
+   tone of its colour. */
+#settings-bar #save:not(:disabled) {
+    background: var(--color-green-100);
+    color: var(--color-green-800);
+}
+
+/* What the server says about a save stands above the buttons. It is red,
+   because the settings were refused or could not be stored, unless the
+   server marked it as saved (data-saved): then the box is grey with the text
+   in bold, and a click on it makes it go away. Nothing shows while there is
+   nothing to say. */
+#settings-message:not(:empty) {
+    margin-bottom: 0.5rem;
+    padding: 0.25rem 0.75rem;
+    border-radius: var(--radius-lg);
+    background: var(--color-red-100);
+    color: var(--color-red-800);
+    font-size: 0.875rem;
+    text-align: center;
+}
+
+#settings-message:has([data-saved]) {
+    background: var(--color-gray-100);
+    color: var(--color-gray-900);
+    font-weight: 600;
+    cursor: pointer;
 }
 
 /* A setting that is switched on or off is a box to tick, in the green of the

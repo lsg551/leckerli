@@ -14,7 +14,7 @@
     <script src="/vendor/htmx.min.js" defer></script>
 </head>
 
-<body class="mx-auto flex min-h-dvh w-full max-w-160 flex-col bg-white p-4 text-gray-900">
+<body class="mx-auto flex min-h-dvh w-full max-w-160 flex-col bg-white px-4 pt-4 text-gray-900">
     <nav class="flex items-center gap-3 pb-4">
         <a href="/" aria-label="Back to the camera" title="Back to the camera"
            class="rounded-full p-2 text-gray-500 hover:bg-gray-100">
@@ -23,10 +23,19 @@
             </svg>
         </a>
         <h1 class="text-2xl font-bold">Settings</h1>
+        <p class="ms-auto text-2xs text-gray-400 has-[span:empty]:invisible">
+            <a href="https://github.com/lsg551/leckerli" class="hover:underline">leckerli</a> v<span hx-get="/api/version" hx-trigger="load"></span>
+        </p>
     </nav>
 
     <div id="settings" hx-get="/api/settings" hx-trigger="load"></div>
-    <div id="settings-message" aria-live="polite"></div>
+    <!-- The server fills the buttons in. They stay at the bottom of the screen
+         while the page is scrolled, and what it says about a save stands above
+         them. -->
+    <div id="settings-bar">
+        <div id="settings-message" aria-live="polite"></div>
+        <div id="settings-actions"></div>
+    </div>
 
     <script>
         // An input is changed when its value differs from the value the server
@@ -56,14 +65,67 @@
         });
 
         // Save is enabled only while an input differs from the stored value.
-        // After a save the server sends the form again, with Save disabled.
+        // After a save the server sends the buttons again, with Save disabled.
+        // What it said about that save no longer holds once a value is changed.
         document.addEventListener('input', (event) => {
             const form = event.target.closest('#settings-form');
             if (form) {
                 const changedInputs = Array.from(form.querySelectorAll('input')).some(changed);
-                form.querySelector('button').disabled = !changedInputs;
+                document.getElementById('save').disabled = !changedInputs;
+                document.getElementById('settings-message').replaceChildren();
             }
         });
+
+        // A click on "Settings saved" makes it go away too. An error keeps its
+        // place: it holds the reason and the log.
+        document.addEventListener('click', (event) => {
+            if (event.target.closest('#settings-message [data-saved]')) {
+                document.getElementById('settings-message').replaceChildren();
+            }
+        });
+
+        // On a device with a mouse, pointing at an "i" opens its box and moving
+        // the pointer away closes it again. A click keeps the box open until a
+        // click elsewhere or Esc closes it; the box remembers that in data-pinned.
+        const hovers = matchMedia('(hover: hover)');
+        const boxAround = (element) => {
+            const button = element && element.closest('#settings button[popovertarget]');
+            if (button) {
+                return document.getElementById(button.getAttribute('popovertarget'));
+            }
+            return element && element.closest('#settings [popover]');
+        };
+
+        document.addEventListener('mouseover', (event) => {
+            const box = boxAround(event.target);
+            if (box && hovers.matches && !box.matches(':popover-open')) {
+                box.showPopover();
+            }
+        });
+
+        document.addEventListener('mouseout', (event) => {
+            const box = boxAround(event.target);
+            const stays = !box || box.hasAttribute('data-pinned') || boxAround(event.relatedTarget);
+            if (hovers.matches && !stays) {
+                box.hidePopover();
+            }
+        });
+
+        // The click would close the box that hovering opened: keep it open instead.
+        document.addEventListener('click', (event) => {
+            const box = boxAround(event.target);
+            const open = box && box.matches(':popover-open') && !box.hasAttribute('data-pinned');
+            if (event.detail > 0 && open) {
+                event.preventDefault();
+                box.setAttribute('data-pinned', '');
+            }
+        });
+
+        document.addEventListener('toggle', (event) => {
+            if (event.target.matches('#settings [popover]') && event.newState === 'closed') {
+                event.target.removeAttribute('data-pinned');
+            }
+        }, true);
     </script>
 </body>
 

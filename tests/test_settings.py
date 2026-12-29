@@ -8,6 +8,7 @@ import pytest
 import structlog
 
 from leckerli.settings import (
+    DESCRIPTIONS,
     FIELDS,
     SECTIONS,
     TOGGLES,
@@ -26,6 +27,11 @@ def test_the_groups_hold_every_setting_once() -> None:
     grouped = [name for names in SECTIONS.values() for name in names]
 
     assert sorted(grouped) == sorted([*FIELDS, *TOGGLES])
+
+
+def test_every_group_says_what_it_is_for() -> None:
+    assert list(DESCRIPTIONS) == list(SECTIONS)
+    assert all(DESCRIPTIONS.values())
 
 
 def events(logs: Sequence[Mapping[str, Any]]) -> list[str]:

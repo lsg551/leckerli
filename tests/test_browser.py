@@ -20,6 +20,7 @@ import pytest
 
 from leckerli import __version__
 from leckerli.lib import motor
+from leckerli.settings import DESCRIPTIONS
 from tests.helpers import FakeJpegSource, start_server, wait_until
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -55,7 +56,8 @@ def page(origin: str) -> Iterator[Any]:
 
 
 def test_the_round_button_starts_and_stops_a_recording(page: Any) -> None:
-    expect(page.locator("footer")).to_contain_text(f"leckerli v{__version__}")
+    # The version is on the settings page, not here.
+    expect(page.locator("footer")).not_to_contain_text("leckerli v")
     # The server fills the state of the button in.
     expect(page.locator("#record")).to_be_enabled()
     expect(page.locator("#recording")).to_be_hidden()
@@ -103,8 +105,13 @@ def test_the_settings_page_saves_only_what_was_changed(
 ) -> None:
     config = tmp_path / "config.json"
     page.click('a[aria-label="Settings"]')
+    # The version stands in the title row, and the name links to the project.
+    expect(page.locator("nav")).to_contain_text(f"leckerli v{__version__}")
+    expect(page.locator('nav a[href="https://github.com/lsg551/leckerli"]')).to_have_text(
+        "leckerli"
+    )
     quality = page.locator('input[name="jpeg_quality"]')
-    save = page.locator("#settings-form button")
+    save = page.locator("#save")
     expect(quality).to_have_value("90")
     # Save is disabled while no input differs from the stored value.
     expect(save).to_be_disabled()
@@ -132,6 +139,56 @@ def test_the_settings_page_saves_only_what_was_changed(
     save.click()
 
     assert wait_until(lambda: json.loads(config.read_text())["recording_manual"] is False)
+
+
+def test_the_i_of_a_group_opens_what_the_group_is_for(page: Any) -> None:
+    page.click('a[aria-label="Settings"]')
+    info = page.locator('#settings button[popovertarget="help-0"]')
+    box = page.locator("#help-0")
+
+    # With a mouse it opens on hover and closes when the pointer moves away.
+    expect(box).to_be_hidden()
+    info.hover()
+    expect(box).to_be_visible()
+    expect(box).to_have_text(DESCRIPTIONS["Dispense"])
+    page.hover("h1")
+    expect(box).to_be_hidden()
+
+    # A click keeps it open, also when the pointer moves away, until a click
+    # anywhere else closes it.
+    info.click()
+    expect(box).to_be_visible()
+    page.hover("h1")
+    expect(box).to_be_visible()
+    page.click("h1")
+    expect(box).to_be_hidden()
+
+
+def test_the_bar_stays_in_reach_and_says_that_the_settings_were_saved(page: Any) -> None:
+    # A screen as small as an iPhone SE: the form is taller than it.
+    page.set_viewport_size({"width": 375, "height": 548})
+    page.click('a[aria-label="Settings"]')
+    save = page.locator("#save")
+    message = page.locator("#settings-message")
+
+    # Nothing is said before the first save, and Save is at the bottom anyway.
+    expect(message).to_be_empty()
+    page.evaluate("window.scrollTo(0, 0)")
+    expect(save).to_be_in_viewport()
+
+    page.fill('input[name="jpeg_quality"]', "80")
+    save.click()
+
+    expect(message).to_have_text("Settings saved")
+    # What was said about the save no longer holds once a value is changed.
+    page.fill('input[name="jpeg_quality"]', "81")
+    expect(message).to_be_empty()
+
+    # A click on "Settings saved" makes it go away as well.
+    save.click()
+    expect(message).to_have_text("Settings saved")
+    message.click()
+    expect(message).to_be_empty()
 
 
 def test_the_recordings_page_shows_when_a_recording_started_in_the_time_of_the_viewer(

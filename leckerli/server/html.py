@@ -11,7 +11,7 @@ import html
 import math
 import traceback
 
-from ..settings import FIELDS, SECTIONS, TOGGLES, Settings
+from ..settings import DESCRIPTIONS, FIELDS, SECTIONS, TOGGLES, Settings
 from .recorder import Kind, Reason, Recorder, Recording
 
 _MB = 1_000_000
@@ -65,9 +65,9 @@ def setting_input(settings: Settings, name: str) -> str:
 def settings_form(settings: Settings, *, swapped: bool = False, no_camera: bool = False) -> str:
     """Build the form that shows the settings and saves them, in groups.
 
-    The Save button is disabled: the script of the settings page enables it
-    when an input differs from the stored value, so that an unchanged form is
-    not sent.
+    The title of each group has an "i" that opens what the group is for
+    (`DESCRIPTIONS`). The popover of the browser opens and closes that box, so
+    the page needs no script for it.
 
     The HTML carries no classes; the look of the form is set in
     styles/app.src.css.
@@ -75,8 +75,8 @@ def settings_form(settings: Settings, *, swapped: bool = False, no_camera: bool 
     Args:
         settings: The settings to show.
         swapped: True for the answer to a save or a restore. htmx then puts
-            this form on the page in place of the old one, next to the message,
-            so that the page shows what is stored.
+            this form on the page in place of the old one, so that the page
+            shows what is stored.
         no_camera: True when the camera cannot record. The group of the
             recording settings then says so.
 
@@ -84,7 +84,11 @@ def settings_form(settings: Settings, *, swapped: bool = False, no_camera: bool 
         An HTML fragment for the page, with every text in it escaped.
     """
     groups = "".join(
-        f"<fieldset><legend>{html.escape(title)}</legend>"
+        f"<fieldset><legend>{html.escape(title)}"
+        f'<button type="button" popovertarget="help-{number}"'
+        f' aria-label="About {html.escape(title)}" aria-describedby="help-{number}">'
+        f"{icon('info')}</button></legend>"
+        f'<div id="help-{number}" popover>{html.escape(DESCRIPTIONS[title])}</div>'
         # A camera that is missing is said next to the switches that need it.
         + (
             "<strong>No camera connected</strong>"
@@ -93,37 +97,43 @@ def settings_form(settings: Settings, *, swapped: bool = False, no_camera: bool 
         )
         + "".join(setting_input(settings, name) for name in names)
         + "</fieldset>"
-        for title, names in SECTIONS.items()
+        for number, (title, names) in enumerate(SECTIONS.items())
     )
     swapped_attribute = ' hx-swap-oob="true"' if swapped else ""
     return (
         f'<form id="settings-form"{swapped_attribute} hx-put="/api/settings"'
-        f' hx-target="#settings-message">{groups}<button disabled>Save</button></form>'
+        f' hx-target="#settings-message">{groups}</form>'
     )
 
 
-def restore_button(settings: Settings, *, swapped: bool = False) -> str:
-    """Build the button that asks the server to store the defaults.
+def settings_actions(settings: Settings) -> str:
+    """Build the buttons of the bar at the bottom of the settings page.
 
-    The server owns the defaults, so the button sends no values. It is
-    disabled while the defaults are set, because there is nothing to restore.
-    htmx asks before it sends, because the owner's own values are lost.
+    The row always goes to the bar, which is never the main content of an
+    answer, so it always carries `hx-swap-oob`.
+
+    Restore defaults sends no values, because the server owns the defaults. It
+    is disabled while the defaults are set, because there is nothing to
+    restore. htmx asks before it sends, because the owner's own values are
+    lost. Save stands outside the form and sends it anyway (`form`), so that it
+    is always in reach. It is disabled: the script of the settings page enables
+    it when an input differs from the stored value, so that an unchanged form
+    is not sent.
 
     Args:
         settings: The settings to compare with the defaults.
-        swapped: True for the answer to a save or a restore; see
-            `settings_form`.
 
     Returns:
         An HTML fragment for the page.
     """
     disabled = " disabled" if settings == Settings() else ""
-    swapped_attribute = ' hx-swap-oob="true"' if swapped else ""
     return (
-        f'<button id="restore-defaults"{swapped_attribute} hx-delete="/api/settings"'
+        '<div id="settings-actions" hx-swap-oob="true">'
+        f'<button id="restore-defaults" hx-delete="/api/settings"'
         ' hx-target="#settings-message"'
         ' hx-confirm="Restore the default settings? Your own values will be lost."'
         f"{disabled}>Restore defaults</button>"
+        '<button id="save" type="submit" form="settings-form" disabled>Save</button></div>'
     )
 
 

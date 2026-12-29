@@ -25,7 +25,7 @@ from .html import (
     failure_html,
     recording_html,
     recordings_html,
-    restore_button,
+    settings_actions,
     settings_form,
 )
 from .recorder import RECORDING_ID, Kind, Reason, Recorder
@@ -461,7 +461,7 @@ class Handler(SimpleHTTPRequestHandler):
         return path
 
     def _settings_html(self, swapped: bool = False) -> str:
-        """Build the form and the Restore defaults button for the page.
+        """Build the form and the buttons of the bar for the page.
 
         Args:
             swapped: True for the answer to a save or a restore; see `settings_form`.
@@ -472,10 +472,10 @@ class Handler(SimpleHTTPRequestHandler):
         settings = self.settings.current
         return settings_form(
             settings, swapped=swapped, no_camera=not self.recorder.can_record
-        ) + restore_button(settings, swapped=swapped)
+        ) + settings_actions(settings)
 
     def _get_settings(self) -> None:
-        """Answer the settings: the form and the button for the page, JSON otherwise."""
+        """Answer the settings: the form and the buttons for the page, JSON otherwise."""
         self._answer(self._settings_html(), dataclasses.asdict(self.settings.current))
 
     def _put_settings(self) -> None:
@@ -520,9 +520,11 @@ class Handler(SimpleHTTPRequestHandler):
             )
             return
 
-        # The page also gets a fresh form and button, which show what is stored.
+        # The page also gets a fresh form and fresh buttons, which show what is
+        # stored. The page colours the message green because it is marked.
         self._answer(
-            f"Settings saved{self._settings_html(swapped=True)}", dataclasses.asdict(settings)
+            f"<p data-saved>Settings saved</p>{self._settings_html(swapped=True)}",
+            dataclasses.asdict(settings),
         )
 
     def _changes(self) -> dict[str, object]:

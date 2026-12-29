@@ -64,6 +64,34 @@ SECTIONS: dict[str, tuple[str, ...]] = {
     "Servo": ("servo_pin", "servo_min_pulse_ms", "servo_max_pulse_ms"),
 }
 
+# What the "i" next to the title of a group says about it: title -> the text.
+DESCRIPTIONS: dict[str, str] = {
+    "Dispense": (
+        "What happens when you press Dispense: for how many seconds the auger turns, and"
+        " how fast it spins. A negative speed turns it the other way round."
+    ),
+    "Camera": (
+        "The live picture on the main page. The camera only runs while somebody is watching"
+        " and switches off after this many seconds without a viewer. A higher picture"
+        " quality is sharper but needs more of your network."
+    ),
+    "Recording": (
+        "Leckerli can save a video of what the camera sees, so that you can watch later how"
+        ' the treat was taken. "Record dispenses automatically" saves every dispense plus the'
+        ' seconds after it. "Enable manual recordings" shows the round camera button next to'
+        " Dispense, which starts a video by hand; it ends when you press the button again or"
+        ' after the minutes set here. You find the videos under "previous recordings" on the'
+        " main page, and together they never take more space than the storage limit."
+    ),
+    "Servo": (
+        "The motor that turns the auger and pushes out the treats. Change these values only"
+        " if the auger does not move correctly. The pin is the GPIO number on the Raspberry"
+        " Pi that the servo is connected to. The two pulse widths are the signals for full"
+        " speed in each direction, and they differ between servo models (see Troubleshooting"
+        " in the docs)."
+    ),
+}
+
 
 def _xdg_home(variable: str, fallback: str) -> str:
     """Give an XDG folder: `$XDG_*` when it is an absolute path, else `fallback`."""

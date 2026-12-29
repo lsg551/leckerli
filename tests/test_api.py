@@ -20,7 +20,7 @@ from leckerli import __version__
 from leckerli import logging as log_config
 from leckerli.lib.camera import FrameSource, Picamera2Source
 from leckerli.server.recorder import Reason
-from leckerli.settings import SECTIONS, Settings
+from leckerli.settings import DESCRIPTIONS, SECTIONS, Settings
 from tests.helpers import (
     FAKE_ENCODER_FACTORY,
     FAKE_OUTPUT_FACTORY,
@@ -91,6 +91,24 @@ def test_serves_the_index_page(tmp_path: Path) -> None:
 
     assert status == 200
     assert b'id="stream"' in body
+    # The version is on the settings page.
+    assert b"/api/version" not in body
+
+
+def test_the_settings_page_shows_the_version_and_waits_for_the_buttons(tmp_path: Path) -> None:
+    port = start_server(None, tmp_path)
+
+    _, _, page = request(port, "GET", "/settings")
+
+    # The version stands in the title row; the name links to the project.
+    assert (
+        b'<a href="https://github.com/lsg551/leckerli" class="hover:underline">leckerli</a>'
+        b' v<span hx-get="/api/version" hx-trigger="load"></span>' in page
+    )
+    # The bar at the bottom gets the buttons from the server, and what it says
+    # about a save stands above them.
+    assert b'<div id="settings-bar">' in page
+    assert page.index(b'id="settings-message"') < page.index(b'id="settings-actions"')
 
 
 @pytest.mark.parametrize(
@@ -463,7 +481,7 @@ def test_settings_answer_a_form_to_the_page(tmp_path: Path) -> None:
     assert b'<form id="settings-form" hx-put="/api/settings" hx-target="#settings-message">' in body
     # One group per subject, and one input per setting between the limits that
     # the server checks. A whole number takes no decimals.
-    groups = re.findall(rb"<legend>([^<]+)</legend>", body)
+    groups = re.findall(rb"<legend>([^<]+)<button", body)
     assert [group.decode() for group in groups] == list(SECTIONS)
     assert body.count(b"<input ") == len(dataclasses.fields(Settings))
     assert (
@@ -473,9 +491,17 @@ def test_settings_answer_a_form_to_the_page(tmp_path: Path) -> None:
         b'<input type="number" name="dispense_duration" value="2" min="0.1" max="60" step="any">'
         in body
     )
+    # The "i" of each group opens a box that says what the group is for; a
+    # screen reader gets the same text from the button.
+    for number, description in enumerate(DESCRIPTIONS.values()):
+        assert f'<div id="help-{number}" popover>{html.escape(description)}</div>'.encode() in body
+        assert f'popovertarget="help-{number}" aria-label="About'.encode() in body
+        assert f'aria-describedby="help-{number}"'.encode() in body
+    assert body.count(b'<use href="/icons.svg#info"/>') == len(SECTIONS)
     # Save is disabled until an input differs from the stored value; the script
-    # on the page enables it.
-    assert b"<button disabled>Save</button></form>" in body
+    # on the page enables it. It stands outside the form and sends it anyway.
+    assert b"</fieldset></form>" in body
+    assert b'<button id="save" type="submit" form="settings-form" disabled>Save</button>' in body
     # A setting that is switched on or off is a box to tick. Dispenses are not
     # recorded on a new device, so that box is not ticked; recordings by hand
     # are allowed, so that one is.
@@ -498,7 +524,7 @@ def test_the_settings_page_warns_of_a_missing_camera(
         request(port, "GET", "/api/settings", headers=PAGE)[2],
         request(port, "PUT", "/api/settings", body=b"jpeg_quality=80", headers=PAGE)[2],
     ]
-    warning = b"<legend>Recording</legend><strong>No camera connected</strong>"
+    warning = b"<strong>No camera connected</strong><label>Record dispenses automatically"
     for body in bodies:
         assert (warning in body) is warned
         assert body.count(b"<strong>") == int(warned)
@@ -555,16 +581,21 @@ def test_the_page_changes_settings_with_a_form(tmp_path: Path) -> None:
 
     assert status == 200
     # The message, then a fresh form. htmx puts it on the page in place of the
-    # old one, so that the page shows what was stored.
-    assert body.startswith(b'Settings saved<form id="settings-form" hx-swap-oob="true"')
+    # old one, so that the page shows what was stored. The page colours the
+    # message green because the server marks it as saved.
+    assert body.startswith(
+        b'<p data-saved>Settings saved</p><form id="settings-form" hx-swap-oob="true"'
+    )
     assert b'<input type="number" name="jpeg_quality" value="95"' in body
-    assert b"<button disabled>Save</button></form>" in body
-    # The restore button is enabled now: a value differs from the defaults.
+    # The restore button is enabled now: a value differs from the defaults. It
+    # comes with Save in one row for the bar at the bottom of the page.
     assert body.endswith(
-        b'<button id="restore-defaults" hx-swap-oob="true" hx-delete="/api/settings" '
+        b'<div id="settings-actions" hx-swap-oob="true">'
+        b'<button id="restore-defaults" hx-delete="/api/settings" '
         b'hx-target="#settings-message" '
         b'hx-confirm="Restore the default settings? Your own values will be lost.">'
         b"Restore defaults</button>"
+        b'<button id="save" type="submit" form="settings-form" disabled>Save</button></div>'
     )
     assert api.Handler.settings.current.jpeg_quality == 95
 
@@ -591,9 +622,12 @@ def test_the_page_restores_the_defaults(monkeypatch: pytest.MonkeyPatch, tmp_pat
     saved = next(entry for entry in logs if entry["event"] == "settings saved")
     assert saved["changed"] == ["camera_idle_timeout", "dispense_duration", "jpeg_quality"]
     # The fresh form shows the restored values, and the button is disabled again.
-    assert answer.startswith(b"Settings saved")
+    assert answer.startswith(b"<p data-saved>Settings saved</p>")
     assert b'<input type="number" name="jpeg_quality" value="90"' in answer
-    assert answer.endswith(b" disabled>Restore defaults</button>")
+    assert answer.endswith(
+        b" disabled>Restore defaults</button>"
+        b'<button id="save" type="submit" form="settings-form" disabled>Save</button></div>'
+    )
 
 
 def test_a_restore_at_the_defaults_changes_nothing(tmp_path: Path) -> None:
