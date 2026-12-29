@@ -32,6 +32,9 @@ dev = [
     "ty>=0.0.91",
     "zensical>=0.1.6",
 ]
+browser = [
+    "playwright>=1.49.0",
+]
 
 [tool.setuptools.packages.find]
 include = ["leckerli*"]
@@ -87,6 +90,9 @@ convention = "google"
     "D103",  # test, fixture and helper names are the documentation
     "D107",  # fake constructors need no explanation
 ]
+# Scripts that are run by hand, on a Pi or for development, report by
+# printing; they have no log to use.
+"tests/{pi,dev}/**" = ["T20"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["leckerli"]
@@ -95,7 +101,8 @@ known-first-party = ["leckerli"]
 python-version = "3.12"
 
 [tool.ty.analysis]
-allowed-unresolved-imports = ["picamera2", "picamera2.**"]
+# PyAV (the av module) comes with picamera2 on the Pi; only the Pi script reads video files with it.
+allowed-unresolved-imports = ["picamera2", "picamera2.**", "av"]
 # gpiozero ships no type information (no py.typed marker).
 replace-imports-with-any = ["gpiozero.**"]
 

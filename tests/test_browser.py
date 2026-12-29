@@ -1,0 +1,165 @@
+"""The pages in a real browser.
+
+The other tests look at what the server sends. Only a browser can show that
+a page does something with it: htmx putting the answers on the page, and the
+scripts of the pages. These tests need Playwright and its Firefox
+(`just test-browser`); without them they are skipped.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import urllib.request
+from collections.abc import Iterator
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from leckerli import __version__
+from leckerli.lib import motor
+from tests.helpers import FakeJpegSource, start_server, wait_until
+
+playwright = pytest.importorskip("playwright.sync_api")
+
+expect = playwright.expect
+
+
+@pytest.fixture
+def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A server with the fake camera of the tests and a servo that does nothing."""
+    monkeypatch.setattr(motor, "rotate", lambda *args, **kwargs: None)
+    return f"http://localhost:{start_server(FakeJpegSource(), tmp_path)}"
+
+
+@pytest.fixture
+def page(origin: str) -> Iterator[Any]:
+    """A browser on the main page of the server.
+
+    The fake camera delivers an endless stream of pictures. It would keep the
+    page loading, so the browser's requests for it are refused, as when no
+    camera is there; the server still records from the camera.
+    """
+    with playwright.sync_playwright() as tools:
+        try:
+            browser = tools.firefox.launch()
+        except playwright.Error as error:
+            pytest.skip(f"no browser for Playwright: {error}")
+        page = browser.new_page()
+        page.route("**/video*", lambda route: route.abort())
+        page.goto(origin)
+        yield page
+        browser.close()
+
+
+def test_the_round_button_starts_and_stops_a_recording(page: Any) -> None:
+    expect(page.locator("footer")).to_contain_text(f"leckerli v{__version__}")
+    # The server fills the state of the button in.
+    expect(page.locator("#record")).to_be_enabled()
+    expect(page.locator("#recording")).to_be_hidden()
+
+    page.click("#record")
+
+    expect(page.locator("#recording")).to_be_visible()
+    expect(page.locator("#record")).to_have_attribute("title", "Stop the recording")
+
+    page.click("#record")
+
+    expect(page.locator("#recording")).to_be_hidden()
+
+    page.click("#dispense-button")
+    expect(page.locator("#message")).to_have_text("Treat dispensed")
+
+
+def test_the_label_shows_while_a_dispense_runs(
+    page: Any, origin: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A dispense that is recorded, and a servo that takes a moment, as a real
+    # one does.
+    monkeypatch.setattr(motor, "rotate", lambda *args, **kwargs: time.sleep(1.5))
+    change = urllib.request.Request(
+        f"{origin}/api/settings",
+        data=b'{"recording_auto": true, "recording_after": 0.1, "dispense_duration": 0.1}',
+        headers={"Content-Type": "application/json"},
+        method="PUT",
+    )
+    urllib.request.urlopen(change).close()
+    page.reload()
+    expect(page.locator("#record")).to_be_enabled()
+
+    page.click("#dispense-button")
+
+    # The server answers when the dispense has ended. Until then, the label
+    # and the greyed button come from the page alone: htmx marks the busy text.
+    expect(page.locator("#recording")).to_be_visible()
+    expect(page.locator("#record")).to_have_css("opacity", "0.4")
+    expect(page.locator("#message")).to_have_text("Treat dispensed")
+
+
+def test_the_settings_page_saves_only_what_was_changed(
+    page: Any, origin: str, tmp_path: Path
+) -> None:
+    config = tmp_path / "config.json"
+    page.click('a[aria-label="Settings"]')
+    quality = page.locator('input[name="jpeg_quality"]')
+    save = page.locator("#settings-form button")
+    expect(quality).to_have_value("90")
+    # Save is disabled while no input differs from the stored value.
+    expect(save).to_be_disabled()
+
+    quality.fill("80")
+    expect(save).to_be_enabled()
+    # Another device changes a setting in the meantime, as a program can.
+    change = urllib.request.Request(
+        f"{origin}/api/settings",
+        data=b'{"dispense_duration": 4}',
+        headers={"Content-Type": "application/json"},
+        method="PUT",
+    )
+    urllib.request.urlopen(change).close()
+    save.click()
+
+    expect(quality).to_have_value("80")
+    expect(save).to_be_disabled()
+    # Only the input that differs was sent; the value of the other device stayed.
+    stored = json.loads(config.read_text())
+    assert (stored["jpeg_quality"], stored["dispense_duration"]) == (80, 4)
+
+    # A form leaves a box that is not ticked out, so the page sends "off" itself.
+    page.uncheck('input[name="recording_manual"]')
+    save.click()
+
+    assert wait_until(lambda: json.loads(config.read_text())["recording_manual"] is False)
+
+
+def test_the_recordings_page_shows_when_a_recording_started_in_the_time_of_the_viewer(
+    page: Any, tmp_path: Path
+) -> None:
+    page.click("#record")
+    expect(page.locator("#recording")).to_be_visible()
+    page.click("#record")
+    # The details of a recording are written when it is complete.
+    assert wait_until(lambda: bool(list((tmp_path / "recordings").glob("*.json"))))
+    (details,) = (tmp_path / "recordings").glob("*.json")
+    started = datetime.fromisoformat(json.loads(details.read_text())["started"])
+
+    page.click('a[href="/recordings"]')
+    summary = page.locator("#recordings-summary")
+    expect(summary).to_have_text("1 video · 0/500 MB (0%)")
+    # The server sends the start in UTC; the page writes it in the time zone of
+    # whoever looks at it.
+    expect(page.locator("#recordings time")).to_have_text(
+        started.astimezone().strftime("%Y-%m-%d %H:%M")
+    )
+    expect(page.locator("#recordings video")).to_have_attribute(
+        "poster", f"/api/recordings/poster?id={details.stem}"
+    )
+
+    # htmx asks before it deletes; the answer is yes.
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.click('#recordings button[title="Delete"]')
+
+    expect(summary).to_have_text("0 videos · 0/500 MB (0%)")
+    expect(page.locator("#recordings")).to_have_text("No recordings yet.")

@@ -13,9 +13,9 @@ import structlog
 
 from . import __version__, service
 from . import logging as log_config
-from .lib.camera import Camera, FrameSource, Picamera2Source, StdinMjpegSource
+from .lib.camera import VIDEO_BITRATE, Camera, FrameSource, Picamera2Source, StdinMjpegSource
 from .server.api import create_server
-from .settings import SettingsStore, default_config_path
+from .settings import SettingsStore, default_config_path, default_recordings_dir
 
 log = structlog.get_logger(__name__)
 
@@ -30,6 +30,7 @@ _ENV_OPTIONS: dict[str, tuple[str, Callable[[str], object], tuple[str, ...]]] = 
     "addr": ("LECKERLI_ADDR", str, ("-a", "--addr")),
     "port": ("LECKERLI_PORT", int, ("-p", "--port")),
     "config": ("LECKERLI_CONFIG", Path, ("--config",)),
+    "recordings_dir": ("LECKERLI_RECORDINGS_DIR", Path, ("--recordings-dir",)),
     "log_level": ("LECKERLI_LOG_LEVEL", str, ("--log-level",)),
     "log_format": ("LECKERLI_LOG_FORMAT", str, ("--log-format",)),
 }
@@ -76,6 +77,13 @@ def _gather_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="config file; the settings in it are edited on the web page",
     )
     parser.add_argument(
+        "--recordings-dir",
+        type=Path,
+        default=default_recordings_dir(),
+        metavar="PATH",
+        help="folder for the recordings of dispenses",
+    )
+    parser.add_argument(
         "--log-level",
         choices=["critical", "error", "warning", "info", "debug"],
         default=_DEFAULT_LOG_LEVEL,
@@ -87,11 +95,11 @@ def _gather_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=_DEFAULT_LOG_FORMAT,
         help="log format; 'auto' uses text on a TTY and JSON otherwise",
     )
-    service_parser = subparsers.add_parser("service", help="manage the leckerli systemd service")
-    service_parser.add_argument(
-        "action",
-        choices=["install", "uninstall"],
-        help="action to perform on the systemd service",
+    service = subparsers.add_parser("service", help="manage the leckerli systemd service")
+    actions = service.add_subparsers(dest="action", required=True, metavar="ACTION")
+    actions.add_parser("install", help="set the service up and start it")
+    actions.add_parser(
+        "uninstall", help="remove the service; the config file and the recordings stay"
     )
 
     return root.parse_args(argv)
@@ -163,7 +171,18 @@ def _build_frame_source(args: argparse.Namespace) -> FrameSource | None:
             '"rpicam-vid -t 0 --codec mjpeg --inline -o - | leckerli serve --camera-stdin"'
         ) from error
 
-    source = Picamera2Source(cast(Callable[[], Camera], picamera2.Picamera2))
+    # The hardware encoder of the camera writes the recordings; picamera2's
+    # `PyavOutput` puts them into mp4 files. Both are looked up only when a
+    # recording starts. A recording is written to a name ending in `.mp4.part`
+    # (see `Recorder`), which does not say its format: PyAV would not know what
+    # to write and fail. So the format is named.
+    encoders: Any = importlib.import_module("picamera2.encoders")
+    outputs: Any = importlib.import_module("picamera2.outputs")
+    source = Picamera2Source(
+        cast(Callable[[], Camera], picamera2.Picamera2),
+        encoder_factory=lambda: encoders.H264Encoder(bitrate=VIDEO_BITRATE),
+        output_factory=lambda path: outputs.PyavOutput(str(path), format="mp4"),
+    )
     # A camera that cannot be opened must not stop the server: the web page
     # and dispensing still work, and every `/video` request tries the camera
     # again. Only log it.
@@ -193,6 +212,7 @@ def _cmd_serve(args: argparse.Namespace) -> None:
         www_dir=_DEFAULT_WWW_DIR,
         frame_source=frame_source,
         settings=SettingsStore(args.config),
+        recordings_dir=args.recordings_dir,
     )
 
     try:

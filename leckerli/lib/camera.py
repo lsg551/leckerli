@@ -2,7 +2,9 @@
 
 `Picamera2Source` streams from a real Raspberry Pi camera. It only acquires the
 camera while frames are being consumed and releases it again once iteration
-stops, so an idle server does not hold (or strain) the camera.
+stops, so an idle server does not hold (or strain) the camera. While the camera
+runs, the same source can also record: the hardware encoder of the camera
+writes the pictures to a video file, and the live stream goes on.
 """
 
 from __future__ import annotations
@@ -11,13 +13,35 @@ import abc
 import io
 import sys
 from collections.abc import Callable, Generator
+from pathlib import Path
 from typing import Any, Protocol, override
+
+# The pictures of the stream, and of a recording. The encoder of the Pi Zero 2 W
+# takes at most 1920x1080 at 30 frames per second.
+VIDEO_SIZE = (1296, 972)
+# The top rate of a recording, in bits per second. A recording of a quiet scene
+# takes less.
+VIDEO_BITRATE = 3_000_000
 
 
 class Camera(Protocol):
     """The subset of the picamera2 API that `Picamera2Source` relies on."""
 
     options: dict[str, Any]
+
+    def create_video_configuration(self, *, main: dict[str, Any]) -> dict[str, Any]:
+        """Describe how the camera delivers its pictures.
+
+        Args:
+            main: The size and the pixel format of the pictures.
+        """
+
+    def configure(self, config: dict[str, Any]) -> None:
+        """Set up the camera with a configuration, before it starts.
+
+        Args:
+            config: What `create_video_configuration` gave.
+        """
 
     def start(self) -> None:
         """Start the camera."""
@@ -36,9 +60,30 @@ class Camera(Protocol):
             format: The image format, e.g. "jpeg".
         """
 
+    # picamera2 ships no type information, so its objects are Any here.
+    def start_encoder(self, encoder: Any, output: Any) -> None:  # noqa: ANN401
+        """Start encoding the pictures of the running camera into `output`.
+
+        Args:
+            encoder: The encoder, e.g. picamera2's `H264Encoder`.
+            output: Where the encoded video goes, e.g. picamera2's `PyavOutput`.
+        """
+
+    def stop_encoder(self, encoder: Any) -> None:  # noqa: ANN401
+        """Stop an encoder and finish its output.
+
+        Args:
+            encoder: The encoder that `start_encoder` started.
+        """
+
 
 class FrameSource(metaclass=abc.ABCMeta):
     """A source of JPEG frames."""
+
+    @property
+    def can_record(self) -> bool:
+        """Tell whether this source can record its pictures to a video file."""
+        return False
 
     @abc.abstractmethod
     def frames(self) -> Generator[bytes, None, None]:
@@ -48,6 +93,25 @@ class FrameSource(metaclass=abc.ABCMeta):
             The next JPEG frame.
         """
         raise NotImplementedError
+
+    def start_recording(self, path: Path) -> None:
+        """Start writing the pictures of the running source to a video file.
+
+        Args:
+            path: The video file to write.
+
+        Raises:
+            RuntimeError: Always, as this source cannot record.
+        """
+        raise RuntimeError(f"{type(self).__name__} cannot record into {path.name}")
+
+    def stop_recording(self) -> None:
+        """Stop the recording that `start_recording` started.
+
+        Raises:
+            RuntimeError: Always, as this source cannot record.
+        """
+        raise RuntimeError(f"{type(self).__name__} cannot record")
 
 
 class StdinMjpegSource(FrameSource):
@@ -99,11 +163,12 @@ class StdinMjpegSource(FrameSource):
 
 
 class Picamera2Source(FrameSource):
-    """Stream JPEG frames from a Raspberry Pi camera.
+    """Stream JPEG frames from a Raspberry Pi camera, and record it.
 
     The camera is created lazily when iteration starts (using `camera_factory`)
     and closed again when iteration ends, so the device is only held while
-    someone is actually watching.
+    someone is actually watching or recording. The camera is set up for video,
+    so that the hardware encoder can record its pictures at any time.
     """
 
     def __init__(
@@ -111,6 +176,8 @@ class Picamera2Source(FrameSource):
         camera_factory: Callable[[], Camera],
         *,
         jpeg_quality: int = 90,
+        encoder_factory: Callable[[], Any],
+        output_factory: Callable[[Path], Any],
     ) -> None:
         """Set up the source.
 
@@ -119,9 +186,25 @@ class Picamera2Source(FrameSource):
                 start, so the device is only held while frames are consumed.
             jpeg_quality: JPEG quality applied while this source is streaming.
                 The camera's own setting is restored afterwards.
+            encoder_factory: Creates the encoder of a recording, e.g.
+                picamera2's `H264Encoder`. picamera2 stays out of this module,
+                so that fakes can stand in.
+            output_factory: Creates, for the path of a recording, where the
+                encoder writes, e.g. picamera2's `PyavOutput`.
         """
         self._camera_factory = camera_factory
         self.jpeg_quality = jpeg_quality
+        self._encoder_factory = encoder_factory
+        self._output_factory = output_factory
+        self._camera: Camera | None = None
+        # The camera and the encoder of the recording that runs.
+        self._recording: tuple[Camera, Any] | None = None
+
+    @property
+    @override
+    def can_record(self) -> bool:
+        """Tell that this source records through the encoder of the camera."""
+        return True
 
     def probe(self) -> None:
         """Open the camera once to check that it is available, then release it.
@@ -132,13 +215,52 @@ class Picamera2Source(FrameSource):
         camera.close()
 
     @override
+    def start_recording(self, path: Path) -> None:
+        """Start writing the pictures of the running camera to a video file.
+
+        The encoder runs in the hardware of the camera, so the live stream
+        goes on unchanged.
+
+        Args:
+            path: The video file to write.
+
+        Raises:
+            RuntimeError: If the camera is not running.
+        """
+        camera = self._camera
+        if camera is None:
+            raise RuntimeError("the camera is not running, so nothing can be recorded")
+        encoder = self._encoder_factory()
+        camera.start_encoder(encoder, self._output_factory(path))
+        self._recording = (camera, encoder)
+
+    @override
+    def stop_recording(self) -> None:
+        """Stop the encoder and finish the video file.
+
+        The camera may have failed since the recording started. Its encoder
+        still has to be stopped: that is what closes the video file.
+        """
+        recording, self._recording = self._recording, None
+        if recording is None:
+            return
+        camera, encoder = recording
+        camera.stop_encoder(encoder)
+
+    @override
     def frames(self) -> Generator[bytes, None, None]:
         camera = self._camera_factory()
         previous_quality = camera.options.get("quality")
         camera.options["quality"] = self.jpeg_quality
         started = False
+        self._camera = camera
 
         try:
+            # A setup for video: the encoder needs the pictures as YUV420, and
+            # the live stream takes its JPEG frames from the same pictures.
+            camera.configure(
+                camera.create_video_configuration(main={"size": VIDEO_SIZE, "format": "YUV420"})
+            )
             camera.start()
             started = True
 
@@ -147,6 +269,7 @@ class Picamera2Source(FrameSource):
                 camera.capture_file(buffer, format="jpeg")
                 yield buffer.getvalue()
         finally:
+            self._camera = None
             if previous_quality is None:
                 camera.options.pop("quality", None)
             else:

@@ -18,9 +18,8 @@
     <nav class="flex items-center gap-3 pb-4">
         <a href="/" aria-label="Back to the camera" title="Back to the camera"
            class="rounded-full p-2 text-gray-500 hover:bg-gray-100">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="size-6" aria-hidden="true">
-                <path d="M15 18l-6-6 6-6"/>
+            <svg xmlns="http://www.w3.org/2000/svg" class="size-6" aria-hidden="true">
+                <use href="/icons.svg#back"/>
             </svg>
         </a>
         <h1 class="text-2xl font-bold">Settings</h1>
@@ -33,12 +32,15 @@
         // An input is changed when its value differs from the value the server
         // sent. The browser keeps that value as the input's default.
         function changed(input) {
-            return input.value !== input.defaultValue;
+            return input.type === 'checkbox'
+                ? input.checked !== input.defaultChecked
+                : input.value !== input.defaultValue;
         }
 
         // Only changed inputs are sent, so that the page cannot overwrite a
         // value which another device changed in the meantime. The server keeps
-        // the settings that are not sent.
+        // the settings that are not sent. A form leaves a box that is not
+        // ticked out, so its "off" is sent by hand.
         document.addEventListener('htmx:configRequest', (event) => {
             const form = event.target.closest('#settings-form');
             if (!form) {
@@ -47,6 +49,8 @@
             for (const input of form.querySelectorAll('input')) {
                 if (!changed(input)) {
                     delete event.detail.parameters[input.name];
+                } else if (input.type === 'checkbox') {
+                    event.detail.parameters[input.name] = input.checked ? 'on' : 'off';
                 }
             }
         });

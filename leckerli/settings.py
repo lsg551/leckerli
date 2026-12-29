@@ -20,6 +20,8 @@ from typing import get_type_hints
 
 import structlog
 
+from .lib.files import atomic_write_text
+
 log = structlog.get_logger(__name__)
 
 # name of the setting -> (label on the page, lowest and highest allowed value).
@@ -29,19 +31,45 @@ log = structlog.get_logger(__name__)
 FIELDS: dict[str, tuple[str, float, float]] = {
     "dispense_duration": ("Duration (seconds)", 0.1, 60.0),
     "dispense_speed": ("Speed (-1 to 1)", -1.0, 1.0),
-    "camera_idle_timeout": ("Stops after (seconds without a viewer)", 0.0, 3600.0),
-    "jpeg_quality": ("Picture quality (1 to 100)", 1.0, 100.0),
+    "camera_idle_timeout": ("Idle timeout (seconds)", 0.0, 3600.0),
+    "jpeg_quality": ("Quality (1 to 100)", 1.0, 100.0),
+    # How long the camera keeps recording after a dispense.
+    "recording_after": ("Auto-recording duration (seconds)", 0.0, 600.0),
+    "recording_manual_minutes": ("Timeout for manual recordings (minutes)", 0.1, 60.0),
+    "recording_limit_mb": ("Storage limit (MB)", 1.0, 1_000_000.0),
     "servo_pin": ("GPIO pin", 2.0, 27.0),
     "servo_min_pulse_ms": ("Shortest pulse (ms)", 0.3, 2.5),
     "servo_max_pulse_ms": ("Longest pulse (ms)", 1.0, 3.0),
+}
+
+# The settings that are switched on or off: name -> the label on the page.
+# They have no limits. `Settings.replace` takes a boolean, or the "on" or "off"
+# that a form sends.
+TOGGLES: dict[str, str] = {
+    "recording_auto": "Record dispenses automatically",
+    "recording_manual": "Enable manual recordings",
 }
 
 # The groups of the settings on the page: title -> the settings in the group.
 SECTIONS: dict[str, tuple[str, ...]] = {
     "Dispense": ("dispense_duration", "dispense_speed"),
     "Camera": ("camera_idle_timeout", "jpeg_quality"),
+    "Recording": (
+        "recording_auto",
+        "recording_after",
+        "recording_manual",
+        "recording_manual_minutes",
+        "recording_limit_mb",
+    ),
     "Servo": ("servo_pin", "servo_min_pulse_ms", "servo_max_pulse_ms"),
 }
+
+
+def _xdg_home(variable: str, fallback: str) -> str:
+    """Give an XDG folder: `$XDG_*` when it is an absolute path, else `fallback`."""
+    folder = os.environ.get(variable)
+    # An empty or relative path is ignored, as the specification requires.
+    return fallback if folder is None or not os.path.isabs(folder) else folder
 
 
 def default_config_path() -> Path:
@@ -53,11 +81,21 @@ def default_config_path() -> Path:
     Returns:
         The path of the config file.
     """
-    config_home = os.environ.get("XDG_CONFIG_HOME")
-    # An empty or relative path is ignored, as the specification requires.
-    if config_home is None or not os.path.isabs(config_home):
-        config_home = os.path.join(Path.home(), ".config")
+    config_home = _xdg_home("XDG_CONFIG_HOME", os.path.join(Path.home(), ".config"))
     return Path(config_home) / "leckerli" / "config.json"
+
+
+def default_recordings_dir() -> Path:
+    """Tell where the recordings are kept when no folder is given.
+
+    The folder follows the XDG Base Directory specification: `$XDG_DATA_HOME`
+    when it is an absolute path, otherwise `~/.local/share`.
+
+    Returns:
+        The folder of the recordings.
+    """
+    data_home = _xdg_home("XDG_DATA_HOME", os.path.join(Path.home(), ".local", "share"))
+    return Path(data_home) / "leckerli" / "recordings"
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -72,6 +110,11 @@ class Settings:
     dispense_speed: float = 1.0
     camera_idle_timeout: float = 15.0
     jpeg_quality: int = 90
+    recording_auto: bool = False
+    recording_manual: bool = True
+    recording_after: float = 60.0
+    recording_manual_minutes: float = 5.0
+    recording_limit_mb: int = 500
     servo_pin: int = 18
     servo_min_pulse_ms: float = 1.0
     servo_max_pulse_ms: float = 2.0
@@ -93,20 +136,30 @@ class Settings:
         """Return the settings with `changes` applied over them.
 
         Args:
-            changes: The settings to change, by name. A value may be a number or
-                the text a form sends.
+            changes: The settings to change, by name. A value may be a number, a
+                boolean, or the text a form sends.
 
         Returns:
             A new `Settings`.
 
         Raises:
-            ValueError: If a name is not a setting, a value is not a number, a
-                whole-number setting gets a decimal or a value is outside its
-                limits.
+            ValueError: If a name is not a setting, a value is not a number or
+                "on" or "off", a whole-number setting gets a decimal or a value
+                is outside its limits.
         """
         values: dict[str, object] = {}
         types = get_type_hints(self)
         for name, value in changes.items():
+            if name in TOGGLES:
+                # A form leaves an unticked box out, so the page sends "off"
+                # itself; a program sends true or false.
+                if isinstance(value, bool):
+                    values[name] = value
+                elif value in ("on", "off"):
+                    values[name] = value == "on"
+                else:
+                    raise ValueError(f"{name} must be on or off, not {value!r}")
+                continue
             if name not in FIELDS:
                 raise ValueError(f"unknown setting {name!r}")
             try:
@@ -154,10 +207,16 @@ class SettingsStore:
                 raise ValueError("the file does not hold an object")
             # A newer version may have written a name this one does not know.
             # The other settings are kept.
-            known = {name: value for name, value in data.items() if name in FIELDS}
+            known = {
+                name: value for name, value in data.items() if name in FIELDS or name in TOGGLES
+            }
             settings = Settings().replace(known)
         except FileNotFoundError:
-            log.info("no config file yet, starting with the defaults", path=str(self.path))
+            # Nothing is written now: the file is made when a setting is saved.
+            log.info(
+                "no config file, using the defaults until a setting is saved",
+                path=str(self.path),
+            )
             settings = Settings()
         except (OSError, ValueError) as error:
             log.error(
@@ -208,12 +267,7 @@ class SettingsStore:
         return current
 
     def _write(self, settings: Settings) -> None:
-        # The new settings are written to a second file and then moved into
-        # place, so that a power cut leaves the old or the new ones, never half.
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.path.with_name(self.path.name + ".tmp")
-        temporary.write_text(json.dumps(dataclasses.asdict(settings), indent=2) + "\n")
-        os.replace(temporary, self.path)
+        atomic_write_text(self.path, json.dumps(dataclasses.asdict(settings), indent=2) + "\n")
 
     def on_change(self, listener: Callable[[Settings], None]) -> None:
         """Call `listener` with the settings after every change."""

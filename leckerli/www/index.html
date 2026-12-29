@@ -23,11 +23,8 @@
         </h1>
         <a href="/settings" aria-label="Settings" title="Settings"
            class="absolute top-1/2 right-4 -translate-y-1/2 rounded-full p-2 text-gray-500 hover:bg-gray-100">
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                 stroke-width="2" stroke-linecap="round" class="size-6" aria-hidden="true">
-                <circle cx="12" cy="12" r="6.5"/>
-                <circle cx="12" cy="12" r="2"/>
-                <path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4M4.6 4.6l2.8 2.8M16.6 16.6l2.8 2.8M19.4 4.6l-2.8 2.8M7.4 16.6l-2.8 2.8"/>
+            <svg xmlns="http://www.w3.org/2000/svg" class="size-6" aria-hidden="true">
+                <use href="/icons.svg#settings"/>
             </svg>
         </a>
     </header>
@@ -39,6 +36,14 @@
                 Connecting to camera&hellip;
             </div>
         </div>
+        <!-- The server fills the label and the button in: the label shows while
+             a recording runs and asks the page to look again when the recording
+             should have ended; the button starts a recording by hand, or stops
+             it. It stays hidden until the server says that it may show. -->
+        <div class="flex w-full max-w-160 items-center justify-between pt-1 text-sm text-gray-500">
+            <span id="recording"></span>
+            <a href="/recordings" class="hover:text-gray-900">previous recordings</a>
+        </div>
     </main>
 
     <footer class="flex w-full flex-col items-center gap-2 p-4 px-6 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
@@ -46,11 +51,15 @@
             <span id="busy" class="htmx-indicator absolute inset-0">Dispensing&hellip;</span>
             <div id="message" class="break-words"></div>
         </div>
-        <button id="dispense-button" type="button" hx-post="/api/dispense" hx-target="#message"
-                hx-indicator="#busy" hx-disabled-elt="this"
-                class="w-full sm:max-w-80 cursor-pointer rounded-full bg-green-600 px-8 py-4 text-2xl font-semibold text-white hover:bg-green-500 disabled:cursor-not-allowed disabled:opacity-50">
-            Dispense
-        </button>
+        <div class="flex w-full items-center gap-3 sm:justify-center">
+            <button id="record" type="button" title="Start a recording" aria-label="Start a recording"
+                    hx-get="/api/recording" hx-trigger="load" hx-swap="none" disabled hidden></button>
+            <button id="dispense-button" type="button" hx-post="/api/dispense" hx-target="#message"
+                    hx-indicator="#busy" hx-disabled-elt="this"
+                    class="min-w-0 flex-1 cursor-pointer rounded-full bg-green-600 px-8 py-4 text-2xl font-semibold text-white hover:bg-green-500 disabled:cursor-not-allowed disabled:opacity-50 sm:max-w-80">
+                Dispense
+            </button>
+        </div>
         <p class="text-2xs text-gray-400 has-[span:empty]:invisible">
             leckerli v<span hx-get="/api/version" hx-trigger="load"></span>
         </p>

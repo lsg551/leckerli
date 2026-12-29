@@ -19,6 +19,7 @@ def test_serve_defaults() -> None:
     assert args.camera is False
     assert args.camera_stdin is False
     assert args.config == cli.default_config_path()
+    assert args.recordings_dir == cli.default_recordings_dir()
     assert args.log_level == "info"
     assert args.log_format == "auto"
 
@@ -28,11 +29,17 @@ def test_camera_flags_are_mutually_exclusive() -> None:
         cli._gather_args(["serve", "--camera", "--camera-stdin"])
 
 
-def test_service_subcommand_is_parsed() -> None:
-    args = cli._gather_args(["service", "install"])
+@pytest.mark.parametrize("action", ["install", "uninstall"])
+def test_service_actions_are_subcommands(action: str) -> None:
+    args = cli._gather_args(["service", action])
 
     assert args.command == "service"
-    assert args.action == "install"
+    assert args.action == action
+
+
+def test_service_without_an_action_is_refused() -> None:
+    with pytest.raises(SystemExit):
+        cli._gather_args(["service"])
 
 
 def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
@@ -46,6 +53,7 @@ def test_version_flag(capsys: pytest.CaptureFixture[str]) -> None:
 def test_env_defaults_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LECKERLI_PORT", "9000")
     monkeypatch.setenv("LECKERLI_CONFIG", "/tmp/leckerli.json")
+    monkeypatch.setenv("LECKERLI_RECORDINGS_DIR", "/tmp/recordings")
     argv = ["serve"]
     args = cli._gather_args(argv)
 
@@ -53,6 +61,7 @@ def test_env_defaults_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert args.port == 9000
     assert args.config == Path("/tmp/leckerli.json")
+    assert args.recordings_dir == Path("/tmp/recordings")
 
 
 def test_explicit_flag_beats_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -125,6 +134,36 @@ def test_camera_that_cannot_open_is_logged_not_fatal(monkeypatch: pytest.MonkeyP
     assert [entry["event"] for entry in logs] == ["camera unavailable at startup"]
 
 
+def test_a_recording_names_the_format_of_its_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    # PyAV cannot tell the format of a name ending in ".mp4.part", which is
+    # what a recording is written to, and fails. The server names the format.
+    encoders: list[object] = []
+    outputs: list[tuple[str, dict[str, object]]] = []
+
+    def camera() -> None:
+        raise RuntimeError("camera unavailable")
+
+    modules = {
+        "picamera2": SimpleNamespace(Picamera2=camera),
+        "picamera2.encoders": SimpleNamespace(
+            H264Encoder=lambda **options: encoders.append(options)
+        ),
+        "picamera2.outputs": SimpleNamespace(
+            PyavOutput=lambda name, **options: outputs.append((name, options))
+        ),
+    }
+    monkeypatch.setattr(cli.importlib, "import_module", modules.__getitem__)
+    with structlog.testing.capture_logs():
+        source = cli._build_frame_source(cli._gather_args(["serve", "--camera"]))
+
+    assert isinstance(source, Picamera2Source)
+    name = "leckerli-0.1.0-20260101-000000-000000.mp4.part"
+    assert source._output_factory(Path(name)) is None
+    source._encoder_factory()
+    assert outputs == [(name, {"format": "mp4"})]
+    assert encoders == [{"bitrate": 3_000_000}]
+
+
 def test_serve_passes_the_options_to_the_server(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -144,7 +183,20 @@ def test_serve_passes_the_options_to_the_server(
     monkeypatch.setattr(cli, "create_server", fake_create_server)
 
     config_file = tmp_path / "config.json"
-    cli.run(["serve", "-a", "127.0.0.1", "-p", "9000", "--config", str(config_file)])
+    recordings = tmp_path / "recordings"
+    cli.run(
+        [
+            "serve",
+            "-a",
+            "127.0.0.1",
+            "-p",
+            "9000",
+            "--config",
+            str(config_file),
+            "--recordings-dir",
+            str(recordings),
+        ]
+    )
 
     # The store reads the file the flag names; a missing file means the defaults.
     settings = created.pop("settings")
@@ -157,6 +209,7 @@ def test_serve_passes_the_options_to_the_server(
         "cls": cli.ThreadingHTTPServer,
         "www_dir": cli._DEFAULT_WWW_DIR,
         "frame_source": None,
+        "recordings_dir": recordings,
         "served": True,
         "closed": True,
     }

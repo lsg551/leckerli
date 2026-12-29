@@ -27,6 +27,25 @@ default: build
 build:
     uv build
 
+# Start the server for development on port 8000, restarting it on changes
+[group("build")]
+dev:
+    uvx watchfiles --filter python "uv run leckerli serve -a localhost -p 8000" leckerli
+
+# Like `dev`, with a moving test pattern from FFmpeg as the camera, so no Pi
+# is needed; a computer cannot record, though.
+# Start the server for development on port 8000 with a test picture as the camera. Needs FFmpeg
+[group("build")]
+dev-camera:
+    uvx watchfiles --filter python \
+        "bash -c 'ffmpeg -v error -re -f lavfi -i testsrc=size=640x480:rate=10 -c:v mjpeg -q:v 5 -f mjpeg - | uv run leckerli serve --camera-stdin -a localhost -p 8000'" \
+        leckerli
+
+# Write sample recordings into the recordings folder, to try the recordings page. Needs FFmpeg
+[group("build")]
+samples:
+    uv run python tests/dev/samples.py
+
 # Run all static checks as CI does
 [group("tools")]
 check:
@@ -133,6 +152,12 @@ vendor-check:
 [group("test")]
 test:
     uv run pytest
+
+# Run the pages in a real browser (downloads Firefox for Playwright the first time)
+[group("test")]
+test-browser:
+    uv run --group browser playwright install firefox
+    uv run --group browser pytest tests/test_browser.py
 
 # Run the installer in a Debian arm64 container (needs podman or docker)
 [group("test")]

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <title>Recordings · Leckerli</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="/app.css">
+    <script src="/vendor/htmx.min.js" defer></script>
+</head>
+
+<body class="mx-auto flex min-h-dvh w-full max-w-160 flex-col bg-white p-4 text-gray-900">
+    <nav class="flex flex-wrap items-center gap-x-3 gap-y-1 pb-4">
+        <a href="/" aria-label="Back to the camera" title="Back to the camera"
+           class="rounded-full p-2 text-gray-500 hover:bg-gray-100">
+            <svg xmlns="http://www.w3.org/2000/svg" class="size-6" aria-hidden="true">
+                <use href="/icons.svg#back"/>
+            </svg>
+        </a>
+        <h1 class="text-2xl font-bold">Recordings</h1>
+        <!-- The server fills the count in: the videos against the storage limit. -->
+        <span id="recordings-summary"></span>
+    </nav>
+
+    <!-- The server sends the status and one box per recording. -->
+    <div id="recordings" hx-get="/api/recordings" hx-trigger="load"></div>
+
+    <script>
+        // The server sends the start of every recording in UTC. The browser
+        // writes it in the time zone of whoever looks at the page, in the
+        // international order: 2026-12-28 20:26.
+        const two = (number) => String(number).padStart(2, '0');
+        document.body.addEventListener('htmx:afterSwap', () => {
+            for (const time of document.querySelectorAll('#recordings time')) {
+                const date = new Date(time.dateTime);
+                time.textContent = `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`
+                    + ` ${two(date.getHours())}:${two(date.getMinutes())}`;
+            }
+        });
+    </script>
+</body>
+
+</html>

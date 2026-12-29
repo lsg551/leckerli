@@ -4,6 +4,7 @@
 @source not "../leckerli/www/vendor";
 @source not "../leckerli/www/__init__.py";
 @source not "../leckerli/www/favicon.svg";
+@source not "../leckerli/www/icons.svg";
 /* Not the stylesheet Tailwind writes itself: its content would feed back into the next build. */
 @source not "../leckerli/www/app.css";
 
@@ -114,4 +115,215 @@
 #settings button:disabled {
     cursor: not-allowed;
     opacity: 0.5;
+}
+
+/* A setting that is switched on or off is a box to tick, in the green of the
+   Dispense button. */
+#settings input[type="checkbox"] {
+    width: 1.25rem;
+    height: 1.25rem;
+    padding: 0;
+    accent-color: var(--color-green-600);
+}
+
+/* "● recording" below the picture of the main page, in small green text. The
+   server marks the label when a dispense will be recorded, so that it shows at
+   once while the Dispense button is busy, and keeps it on the page until the
+   recording has ended (see leckerli/server/html.py). While the button is
+   busy, htmx marks the "Dispensing…" text (hx-indicator) with its class; the
+   button itself gets none. */
+#recording {
+    visibility: hidden;
+    color: var(--color-green-600);
+}
+
+#recording[data-recording],
+body:has(#busy.htmx-request) #recording[data-expected] {
+    visibility: visible;
+    animation: blink 1s step-end infinite;
+}
+
+/* The round button next to Dispense starts a recording by hand, or stops it.
+   The server sends it without classes. */
+#record {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 3.75rem;
+    height: 3.75rem;
+    border: 2px solid var(--color-gray-300);
+    border-radius: 9999px;
+    background: var(--color-white);
+    color: var(--color-gray-700);
+}
+
+#record:not(:disabled) {
+    cursor: pointer;
+}
+
+#record:not(:disabled):hover {
+    background: var(--color-gray-100);
+}
+
+#record svg {
+    width: 1.5rem;
+    height: 1.5rem;
+}
+
+/* Turned off in the settings: no button at all. */
+#record[hidden] {
+    display: none;
+}
+
+/* While it records, the button turns green and blinks, like the label. */
+#record[data-recording] {
+    border-color: var(--color-green-600);
+    background: var(--color-green-600);
+    color: var(--color-white);
+    animation: blink 1s step-end infinite;
+}
+
+/* It is greyed out while it cannot start a recording: while a dispense is
+   being recorded, and at once while the Dispense button is busy and its
+   recording is expected (the busy text carries the class; see above). */
+#record:disabled,
+body:has(#busy.htmx-request):has(#recording[data-expected])
+    #record:not([data-recording]) {
+    cursor: not-allowed;
+    opacity: 0.4;
+}
+
+@keyframes blink {
+    50% {
+        opacity: 0;
+    }
+}
+
+/* Somebody who asks for less motion gets a steady label and button. */
+@media (prefers-reduced-motion: reduce) {
+    #recording,
+    #record {
+        animation: none;
+    }
+}
+
+/* The recordings page comes from the server without classes as well: the
+   count in the heading row, a block of notes and warnings one per line, then
+   one box per recording. The block, or the line of an empty list, leaves
+   space below. */
+#recordings-summary {
+    margin-left: auto;
+    font-size: 0.875rem;
+    color: var(--color-gray-500);
+    white-space: nowrap;
+}
+
+#recordings > p {
+    margin: 0 0 1rem;
+    color: var(--color-gray-500);
+}
+
+#recordings-status {
+    display: grid;
+    gap: 0.25rem;
+}
+
+/* A warning is marked with <strong>, as the HTML carries no classes: in light
+   red, but in the weight of the text around it. The settings page warns of
+   a missing camera in the same way. */
+#recordings-status strong,
+#settings fieldset > strong {
+    justify-self: start;
+    padding: 0.125rem 0.5rem;
+    border-radius: 9999px;
+    background: var(--color-red-100);
+    color: var(--color-red-800);
+    font-weight: inherit;
+}
+
+#recordings-status a {
+    color: var(--color-gray-900);
+    text-decoration: underline;
+}
+
+/* One box per recording. A column may shrink below its content, so that a
+   video, which is 300 pixels wide before it loads, cannot push the box past
+   the screen on a narrow phone. */
+#recordings ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+    gap: 1rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+#recordings li {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.75rem;
+    border: 1px solid var(--color-gray-200);
+    border-radius: var(--radius-lg);
+    color: var(--color-gray-500);
+    font-size: 0.875rem;
+}
+
+#recordings li > * {
+    min-width: 0;
+}
+
+#recordings video {
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border-radius: var(--radius-md);
+    background: var(--color-gray-100);
+}
+
+/* When a recording started matters most; the rest is a detail. */
+#recordings time {
+    color: var(--color-gray-900);
+    font-weight: 600;
+}
+
+#recordings li > p {
+    margin: 0;
+}
+
+/* Download and delete are icon buttons of one size, at the right of their
+   row; they wrap on a narrow box. */
+#recordings li > p:last-child {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+#recordings li a,
+#recordings li button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    border-radius: 9999px;
+    background: var(--color-gray-100);
+    color: var(--color-gray-900);
+}
+
+#recordings li button:not(:disabled) {
+    cursor: pointer;
+}
+
+#recordings li svg {
+    width: 1.125rem;
+    height: 1.125rem;
+}
+
+/* Delete warns with its colour, as Restore defaults does. */
+#recordings button[hx-delete] {
+    background: var(--color-red-100);
+    color: var(--color-red-800);
 }

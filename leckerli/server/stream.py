@@ -62,6 +62,20 @@ class StreamPublisher:
         self._idle_since: float | None = None
         self._error: BaseException | None = None
 
+    @property
+    def camera_thread(self) -> threading.Thread | None:
+        """The thread that runs the camera now, or None when none does.
+
+        A subscriber that takes no frames, as a recording does, does not learn
+        from its frames that the camera has stopped. It can remember the thread
+        when its recording starts and see later whether that same thread still
+        runs: the thread ends only after a failed camera has been released, so
+        a recording that then stops its encoder touches no camera being closed.
+        A failed camera that a viewer starts again is another thread.
+        """
+        thread = self._thread
+        return thread if thread is not None and thread.is_alive() else None
+
     @contextmanager
     def subscribe(self) -> Generator[Generator[bytes, None, None], None, None]:
         """Yield an iterator of frames, starting the source if necessary.

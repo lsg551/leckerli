@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import html
 import json
-import traceback
+import re
 from collections.abc import Callable, Iterator, Mapping
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
@@ -19,7 +19,16 @@ import structlog
 from .. import __version__
 from ..lib import motor
 from ..lib.camera import FrameSource, Picamera2Source
-from ..settings import FIELDS, SECTIONS, Settings, SettingsStore
+from ..settings import Settings, SettingsStore
+from .html import (
+    REASON_TEXT,
+    failure_html,
+    recording_html,
+    recordings_html,
+    restore_button,
+    settings_form,
+)
+from .recorder import RECORDING_ID, Kind, Reason, Recorder
 from .stream import StreamError, StreamPublisher
 
 log = structlog.get_logger(__name__)
@@ -28,120 +37,18 @@ SOCKET_TIMEOUT_SECONDS = 15.0
 # The settings need a few hundred bytes. Without a limit, a client could make
 # the server hold any amount in its memory, and the Pi has 512 MB.
 _MAX_BODY_BYTES = 64 * 1024
+_MB = 1_000_000
 
 _FRAME_PREFIX = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
 _FRAME_SUFFIX = b"\r\n"
-
-
-def _setting_input(settings: Settings, name: str) -> str:
-    """Build the label and the input for one setting.
-
-    The input carries the limits that `Settings` checks, so that the browser
-    can point out a wrong value too.
-
-    Args:
-        settings: The settings whose value the input shows.
-        name: The setting to show.
-
-    Returns:
-        An HTML fragment for the page, with every text in it escaped.
-    """
-    label, low, high = FIELDS[name]
-    # A whole number may not take decimals; the browser stops them first.
-    step = "1" if isinstance(getattr(settings, name), int) else "any"
-    return (
-        f"<label>{html.escape(label)}"
-        f'<input type="number" name="{name}" value="{getattr(settings, name):.12g}"'
-        f' min="{low:g}" max="{high:g}" step="{step}"></label>'
-    )
-
-
-def _settings_form(settings: Settings, *, swapped: bool = False) -> str:
-    """Build the form that shows the settings and saves them, in groups.
-
-    The Save button is disabled: the script of the settings page enables it
-    when an input differs from the stored value, so that an unchanged form is
-    not sent.
-
-    The HTML carries no classes; the look of the form is set in
-    styles/app.src.css.
-
-    Args:
-        settings: The settings to show.
-        swapped: True for the answer to a save or a restore. htmx then puts
-            this form on the page in place of the old one, next to the message,
-            so that the page shows what is stored.
-
-    Returns:
-        An HTML fragment for the page, with every text in it escaped.
-    """
-    groups = "".join(
-        f"<fieldset><legend>{html.escape(title)}</legend>"
-        + "".join(_setting_input(settings, name) for name in names)
-        + "</fieldset>"
-        for title, names in SECTIONS.items()
-    )
-    swapped_attribute = ' hx-swap-oob="true"' if swapped else ""
-    return (
-        f'<form id="settings-form"{swapped_attribute} hx-put="/api/settings"'
-        f' hx-target="#settings-message">{groups}<button disabled>Save</button></form>'
-    )
-
-
-def _restore_button(settings: Settings, *, swapped: bool = False) -> str:
-    """Build the button that asks the server to store the defaults.
-
-    The server owns the defaults, so the button sends no values. It is
-    disabled while the defaults are set, because there is nothing to restore.
-    htmx asks before it sends, because the owner's own values are lost.
-
-    Args:
-        settings: The settings to compare with the defaults.
-        swapped: True for the answer to a save or a restore; see
-            `_settings_form`.
-
-    Returns:
-        An HTML fragment for the page.
-    """
-    disabled = " disabled" if settings == Settings() else ""
-    swapped_attribute = ' hx-swap-oob="true"' if swapped else ""
-    return (
-        f'<button id="restore-defaults"{swapped_attribute} hx-delete="/api/settings"'
-        ' hx-target="#settings-message"'
-        ' hx-confirm="Restore the default settings? Your own values will be lost."'
-        f"{disabled}>Restore defaults</button>"
-    )
-
-
-def _failure_html(what: str, error: Exception) -> str:
-    """Build the HTML that tells the page that something failed.
-
-    The page shows the reason when the error has one, and offers the traceback
-    in a folded box. The log gets the full error as well. The HTML carries no
-    classes; the look of the box is set in styles/app.src.css.
-
-    Args:
-        what: What failed, e.g. "Dispensing".
-        error: The error that made it fail.
-
-    Returns:
-        An HTML fragment for the page, with every text in it escaped.
-    """
-    line = f"{what} failed"
-    text = str(error).strip()
-    if text:
-        line += f": {html.escape(text.splitlines()[0])}"
-    return (
-        f"{line}<details><summary>Show the log</summary>"
-        f"<pre>{html.escape(''.join(traceback.format_exception(error)))}</pre></details>"
-    )
 
 
 class Handler(SimpleHTTPRequestHandler):
     """Serve the video stream, the API and the static web UI."""
 
     publisher: StreamPublisher | None = None
-    # The settings of the device; `create_server` sets it.
+    # The recorder and the settings of the device; `create_server` set them.
+    recorder: Recorder
     settings: SettingsStore
     # Ends a connection that stops taking data for this long. Without it a
     # viewer that stops reading (a phone leaving the Wi-Fi) keeps its thread
@@ -220,18 +127,21 @@ class Handler(SimpleHTTPRequestHandler):
         """Call the method that `_routes` names for `method` and the path of the request.
 
         The query string is not part of the path, so `/video?t=...` is `/video`.
-        A GET that matches no route serves a static file; any other method is
-        answered with 405. A request that changes something must not come from
-        another website (see `_from_another_site`).
+        A GET that matches no route serves a static file, or the page whose
+        address has no file name (`_pages`); any other method is answered with
+        405. A request that changes something must not come from another
+        website (see `_from_another_site`).
         """
         if method != "GET" and self._from_another_site():
             self._refuse(403)
             return
 
-        route = self._routes.get((method, urlparse(self.path).path))
+        path = urlparse(self.path).path
+        route = self._routes.get((method, path))
         if route is not None:
             route(self)
         elif method == "GET":
+            self.path = self._pages.get(path, self.path)
             super().do_GET()
         else:
             self._refuse(405)
@@ -325,6 +235,10 @@ class Handler(SimpleHTTPRequestHandler):
     def _dispense(self) -> None:
         """Dispense a treat and answer the page with HTML to show, or JSON."""
         settings = self.settings.current
+        # The recording starts before the servo, so that the clip holds the
+        # dispense itself. It goes on after the answer; the page shows that it
+        # runs (see `_recording_html`).
+        self.recorder.start(Kind.DISPENSE, settings.dispense_duration + settings.recording_after)
         try:
             motor.rotate(
                 settings.dispense_speed,
@@ -337,22 +251,232 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as error:
             log.error("dispense failed", error=str(error), exc_info=True)
             self._answer(
-                _failure_html("Dispensing", error),
+                failure_html("Dispensing", error),
                 {"error": "dispense failed", "detail": str(error)},
                 status=500,
             )
             return
 
         log.info("dispensed a treat")
-        self._answer("Treat dispensed", {"status": "dispensed"})
+        # A recording that runs updates the label and the button on the page.
+        state = self._recording_now()[0] if self.recorder.kind is not None else ""
+        self._answer(f"Treat dispensed{state}", {"status": "dispensed"})
+
+    def _recording_now(self) -> tuple[str, Reason | None, Reason | None]:
+        """Build the label and the button, and say what keeps a recording from starting.
+
+        Each reason is looked up once: every lookup adds up the size of the
+        videos and asks the card for its free space.
+
+        Returns:
+            The HTML for the page, then why a recording by hand and why a
+            recording of a dispense cannot start; None when one can.
+        """
+        recorder = self.recorder
+        manual = recorder.blocked_by(Kind.MANUAL)
+        automatic = recorder.blocked_by(Kind.DISPENSE)
+        fragment = recording_html(recorder, manual=manual, expected=automatic is None)
+        return fragment, manual, automatic
+
+    def _recording_answer(self, status: int = 200, error: str | None = None) -> None:
+        """Answer the state of a recording.
+
+        The page gets the label and the button; a program gets JSON with the
+        kind of the running recording, the seconds left, and whether a
+        recording by hand and a recording of a dispense could start now.
+
+        Args:
+            status: The status of the answer.
+            error: Why the recording that was asked for did not start, if it
+                did not.
+        """
+        recorder = self.recorder
+        fragment, manual, automatic = self._recording_now()
+        data: dict[str, object] = {
+            "recording": recorder.kind,
+            "remaining": round(recorder.remaining(), 1),
+            # A recording that runs keeps one by hand from starting as well.
+            "manual": manual is None and recorder.kind is None,
+            "automatic": automatic is None,
+        }
+        if error is not None:
+            data["error"] = error
+        self._answer(fragment, data, status=status)
+
+    def _recording_state(self) -> None:
+        """Answer the state of a recording; see `_recording_answer`."""
+        self._recording_answer()
+
+    def _start_recording(self) -> None:
+        """Start a recording by hand and answer like `_recording_state`.
+
+        The answer has status 409 when the recording cannot start, and says why.
+        """
+        minutes = self.settings.current.recording_manual_minutes
+        reason = self.recorder.start(Kind.MANUAL, minutes * 60)
+        self._recording_answer(status=200 if reason is None else 409, error=reason)
+
+    def _stop_recording(self) -> None:
+        """End the recording that was started by hand, and answer like `_recording_state`.
+
+        The answer waits until the recording has ended, so that it shows the
+        state after it; the page would otherwise wait for the next check.
+        """
+        self.recorder.stop()
+        self.recorder.wait(SOCKET_TIMEOUT_SECONDS)
+        self._recording_answer()
+
+    def _recording_id(self) -> str | None:
+        """Give the name of the recording that the query string of the request names.
+
+        Returns:
+            The name, or None when the query string names none, or no recording.
+        """
+        # A request may name `id` more than once; the first one counts.
+        values = parse_qs(urlparse(self.path).query, keep_blank_values=True).get("id", [""])
+        identifier = values[0]
+        return identifier if RECORDING_ID.fullmatch(identifier) else None
+
+    def _list_recordings(self) -> None:
+        """Answer the recordings and their status: the page for htmx, data for a program."""
+        settings = self.settings.current
+        recordings = self.recorder.recordings()
+        used = sum(recording.size for recording in recordings)
+        limit = settings.recording_limit_mb * _MB
+        reasons = {self.recorder.blocked_by(Kind.DISPENSE), self.recorder.blocked_by(Kind.MANUAL)}
+        # A camera that is missing is said on the settings page, next to its
+        # settings; here only what stops a recording now.
+        full = Reason.FULL in reasons
+        # One switch turned off is a setting, which the settings page shows.
+        # Only when no recording can start at all does the page say so.
+        off = not (settings.recording_auto or settings.recording_manual)
+        self._answer(
+            recordings_html(
+                recordings,
+                'Recording is turned off. <a href="/settings">Turn it on in the settings</a>.'
+                if off
+                else "",
+                # A warning is marked with <strong>, as the HTML carries no classes.
+                f"<strong>{html.escape(REASON_TEXT[Reason.FULL])}</strong>" if full else "",
+                used,
+                limit,
+            ),
+            {
+                "recordings": [
+                    {
+                        "id": recording.id,
+                        "started": recording.started.isoformat(),
+                        "seconds": recording.seconds,
+                        "kind": recording.kind,
+                        "size": recording.size,
+                        "download": f"/api/recordings/file?id={recording.id}",
+                    }
+                    for recording in recordings
+                ],
+                "used": used,
+                "limit": limit,
+                "notes": ["Recording is turned off."] if off else [],
+                "warnings": [REASON_TEXT[Reason.FULL]] if full else [],
+            },
+        )
+
+    def _recording_file(self) -> None:
+        """Send the video of a recording, as the page's player or a download asks for it."""
+        path = self._recording_path(".mp4")
+        if path is not None:
+            self._send_file(path, "video/mp4")
+
+    def _recording_poster(self) -> None:
+        """Send the preview picture of a recording."""
+        path = self._recording_path(".jpg")
+        if path is not None:
+            self._send_file(path, "image/jpeg")
+
+    def _send_file(self, path: Path, content_type: str) -> None:
+        """Send a file, or only the part of it that the request asks for.
+
+        A video player asks for parts of a video with a `Range` header, and
+        Safari plays a video only when the server answers such a request.
+
+        Args:
+            path: The file to send.
+            content_type: The type of the file, for the header of the answer.
+        """
+        size = path.stat().st_size
+        start, end, status = 0, size - 1, 200
+        requested = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+        first, last = cast(tuple[str, str], requested.groups()) if requested else ("", "")
+        if first or last:
+            if first:
+                start = int(first)
+                end = min(int(last), end) if last else end
+            else:
+                # The last n bytes.
+                start = max(0, size - int(last))
+            if start <= end and start < size:
+                status = 206
+            else:
+                self._refuse(416)
+                return
+
+        with path.open("rb") as file:
+            file.seek(start)
+            self.send_response(status)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(end - start + 1))
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+            self.end_headers()
+            left = end - start + 1
+            while left > 0:
+                chunk = file.read(min(64 * 1024, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
+
+    def _delete_recording(self) -> None:
+        """Remove a recording and answer the list that is left."""
+        identifier = self._recording_id()
+        if identifier is None or not self.recorder.delete(identifier):
+            self._answer("No such recording", {"error": "unknown recording"}, status=404)
+            return
+        self._list_recordings()
+
+    def _recording_path(self, suffix: str) -> Path | None:
+        """Give a file of the recording that the query string names, or answer 404.
+
+        Args:
+            suffix: Which file of the recording: ".mp4" or ".jpg".
+
+        Returns:
+            The file, or None when there is no such recording.
+        """
+        identifier = self._recording_id()
+        path = self.recorder.path(identifier, suffix) if identifier is not None else None
+        if path is None or not path.is_file():
+            self._refuse(404)
+            return None
+        return path
+
+    def _settings_html(self, swapped: bool = False) -> str:
+        """Build the form and the Restore defaults button for the page.
+
+        Args:
+            swapped: True for the answer to a save or a restore; see `settings_form`.
+
+        Returns:
+            An HTML fragment for the page.
+        """
+        settings = self.settings.current
+        return settings_form(
+            settings, swapped=swapped, no_camera=not self.recorder.can_record
+        ) + restore_button(settings, swapped=swapped)
 
     def _get_settings(self) -> None:
         """Answer the settings: the form and the button for the page, JSON otherwise."""
-        settings = self.settings.current
-        self._answer(
-            _settings_form(settings) + _restore_button(settings),
-            dataclasses.asdict(settings),
-        )
+        self._answer(self._settings_html(), dataclasses.asdict(self.settings.current))
 
     def _put_settings(self) -> None:
         """Change the settings from the request body and answer like `_get_settings`."""
@@ -390,15 +514,16 @@ class Handler(SimpleHTTPRequestHandler):
         except OSError as error:
             log.error("saving the settings failed", error=str(error), exc_info=True)
             self._answer(
-                _failure_html("Saving the settings", error),
+                failure_html("Saving the settings", error),
                 {"error": "settings not saved", "detail": str(error)},
                 status=500,
             )
             return
 
         # The page also gets a fresh form and button, which show what is stored.
-        forms = _settings_form(settings, swapped=True) + _restore_button(settings, swapped=True)
-        self._answer(f"Settings saved{forms}", dataclasses.asdict(settings))
+        self._answer(
+            f"Settings saved{self._settings_html(swapped=True)}", dataclasses.asdict(settings)
+        )
 
     def _changes(self) -> dict[str, object]:
         """Read the settings to change from the body of the request.
@@ -437,17 +562,24 @@ class Handler(SimpleHTTPRequestHandler):
         """Answer the version of the installed package: text for the page, JSON otherwise."""
         self._answer(html.escape(__version__), {"version": __version__})
 
-    def _settings_page(self) -> None:
-        """Serve the settings page at `/settings`, with no file name in the address."""
-        self.path = "/settings.html"
-        super().do_GET()
+    # The pages whose address has no file name: address -> the file of the page.
+    _pages: ClassVar[dict[str, str]] = {
+        "/settings": "/settings.html",
+        "/recordings": "/recordings.html",
+    }
 
     # (HTTP method, path) -> the method that handles it. A new endpoint is a
     # method and a row here.
     _routes: ClassVar[dict[tuple[str, str], Callable[[Handler], None]]] = {
         ("GET", "/video"): _stream_video,
-        ("GET", "/settings"): _settings_page,
         ("GET", "/api/version"): _version,
+        ("GET", "/api/recording"): _recording_state,
+        ("POST", "/api/recording"): _start_recording,
+        ("DELETE", "/api/recording"): _stop_recording,
+        ("GET", "/api/recordings"): _list_recordings,
+        ("GET", "/api/recordings/file"): _recording_file,
+        ("GET", "/api/recordings/poster"): _recording_poster,
+        ("DELETE", "/api/recordings"): _delete_recording,
         ("POST", "/api/dispense"): _dispense,
         ("GET", "/api/settings"): _get_settings,
         ("PUT", "/api/settings"): _put_settings,
@@ -463,6 +595,7 @@ def create_server(
     cls: type[HTTPServer] = HTTPServer,
     www_dir: Path,
     frame_source: FrameSource | None = None,
+    recordings_dir: Path,
 ) -> HTTPServer:
     """Create the HTTP server, wired up with its settings and frame source.
 
@@ -475,6 +608,8 @@ def create_server(
         www_dir: Directory with the static files.
         frame_source: Source of the video stream. Without one, `/video` answers
             503.
+        recordings_dir: Folder of the recordings, of dispenses and of the
+            recordings started by hand. It is made when it does not exist.
 
     Returns:
         The server, not yet serving.
@@ -488,14 +623,17 @@ def create_server(
         if frame_source is not None
         else None
     )
+    Handler.recorder = recorder = Recorder(frame_source, publisher, recordings_dir)
 
     def apply(current: Settings) -> None:
         # A saved setting takes effect without a restart: the idle timeout
-        # before the next frame, the picture quality when the camera starts.
+        # before the next frame, the picture quality when the camera starts,
+        # and what and how long a dispense records.
         if publisher is not None:
             publisher.idle_timeout = current.camera_idle_timeout
         if isinstance(frame_source, Picamera2Source):
             frame_source.jpeg_quality = current.jpeg_quality
+        recorder.configure(current)
 
     apply(settings.current)
     settings.on_change(apply)

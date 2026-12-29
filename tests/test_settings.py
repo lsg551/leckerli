@@ -1,13 +1,21 @@
 import dataclasses
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 import pytest
 import structlog
 
-from leckerli.settings import FIELDS, SECTIONS, Settings, SettingsStore, default_config_path
+from leckerli.settings import (
+    FIELDS,
+    SECTIONS,
+    TOGGLES,
+    Settings,
+    SettingsStore,
+    default_config_path,
+    default_recordings_dir,
+)
 
 
 def entry_error(logs: Sequence[Mapping[str, Any]]) -> str:
@@ -17,7 +25,7 @@ def entry_error(logs: Sequence[Mapping[str, Any]]) -> str:
 def test_the_groups_hold_every_setting_once() -> None:
     grouped = [name for names in SECTIONS.values() for name in names]
 
-    assert sorted(grouped) == sorted(FIELDS)
+    assert sorted(grouped) == sorted([*FIELDS, *TOGGLES])
 
 
 def events(logs: Sequence[Mapping[str, Any]]) -> list[str]:
@@ -31,9 +39,14 @@ def test_a_missing_file_means_the_defaults(tmp_path: Path) -> None:
         store = SettingsStore(path)
 
     assert store.current == Settings()
-    # The log says that there was no file, and where it will be.
-    assert events(logs) == ["no config file yet, starting with the defaults", "settings in use"]
+    # The log says that there was no file, where it will be, and that nothing
+    # is written until a setting is saved.
+    assert events(logs) == [
+        "no config file, using the defaults until a setting is saved",
+        "settings in use",
+    ]
     assert logs[0]["path"] == str(path)
+    assert not path.exists()
 
 
 def test_the_log_says_that_settings_were_loaded(tmp_path: Path) -> None:
@@ -60,6 +73,13 @@ def test_an_unknown_name_in_the_file_is_skipped(tmp_path: Path) -> None:
 
     assert store.current.dispense_duration == 4.0
     assert "settings could not be read" not in events(logs)
+
+
+def test_a_switched_on_setting_is_read_from_the_file(tmp_path: Path) -> None:
+    path = tmp_path / "config.json"
+    path.write_text('{"recording_auto": true, "recording_manual": false}')
+
+    assert SettingsStore(path).current == Settings(recording_auto=True, recording_manual=False)
 
 
 def test_the_log_names_the_changes_and_a_new_file(tmp_path: Path) -> None:
@@ -113,6 +133,8 @@ def test_an_unknown_setting_is_rejected() -> None:
         ("dispense_speed", 1.5),
         ("camera_idle_timeout", -1),
         ("jpeg_quality", 101),
+        ("recording_manual_minutes", 0),
+        ("recording_limit_mb", 0),
         ("servo_pin", 1),
         ("servo_min_pulse_ms", 3),
     ],
@@ -207,27 +229,64 @@ def test_listeners_hear_every_change(tmp_path: Path) -> None:
 
 
 def test_the_limits_cover_every_setting() -> None:
-    assert set(FIELDS) == {field.name for field in dataclasses.fields(Settings)}
+    assert set(FIELDS) | set(TOGGLES) == {field.name for field in dataclasses.fields(Settings)}
 
 
-def test_the_default_path_is_in_the_config_folder(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    monkeypatch.setenv("HOME", "/home/pi")
-
-    assert default_config_path() == Path("/home/pi/.config/leckerli/config.json")
-
-
-def test_the_default_path_follows_xdg_config_home(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", "/xdg/config")
-
-    assert default_config_path() == Path("/xdg/config/leckerli/config.json")
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("on", True), ("off", False), (True, True), (False, False)],
+)
+def test_a_setting_is_switched_by_text_or_boolean(value: object, expected: bool) -> None:
+    assert Settings().replace({"recording_auto": value}).recording_auto is expected
 
 
-@pytest.mark.parametrize("value", ["", "relative/config"])
-def test_a_relative_or_empty_xdg_config_home_is_ignored(
-    monkeypatch: pytest.MonkeyPatch, value: str
+def test_a_setting_that_is_neither_on_nor_off_is_rejected(tmp_path: Path) -> None:
+    store = SettingsStore(tmp_path / "config.json")
+
+    with pytest.raises(ValueError, match="recording_manual must be on or off, not 'maybe'"):
+        store.update({"recording_manual": "maybe"})
+
+    assert store.current.recording_manual is True
+
+
+@pytest.mark.parametrize(
+    ("default", "variable", "xdg_home", "xdg_path", "home_path"),
+    [
+        (
+            default_config_path,
+            "XDG_CONFIG_HOME",
+            "/xdg/config",
+            "/xdg/config/leckerli/config.json",
+            "/home/pi/.config/leckerli/config.json",
+        ),
+        (
+            default_recordings_dir,
+            "XDG_DATA_HOME",
+            "/xdg/data",
+            "/xdg/data/leckerli/recordings",
+            "/home/pi/.local/share/leckerli/recordings",
+        ),
+    ],
+    ids=["config file", "recordings"],
+)
+def test_the_default_folder_follows_the_xdg_variable_or_the_home_folder(
+    monkeypatch: pytest.MonkeyPatch,
+    default: Callable[[], Path],
+    variable: str,
+    xdg_home: str,
+    xdg_path: str,
+    home_path: str,
 ) -> None:
-    monkeypatch.setenv("XDG_CONFIG_HOME", value)
     monkeypatch.setenv("HOME", "/home/pi")
 
-    assert default_config_path() == Path("/home/pi/.config/leckerli/config.json")
+    # The folder the XDG variable names, when it is an absolute path.
+    monkeypatch.setenv(variable, xdg_home)
+    assert default() == Path(xdg_path)
+    # Otherwise the folder in the home directory: without the variable, or
+    # with an empty or a relative one, as the specification requires.
+    for value in (None, "", "relative/folder"):
+        if value is None:
+            monkeypatch.delenv(variable, raising=False)
+        else:
+            monkeypatch.setenv(variable, value)
+        assert default() == Path(home_path)

@@ -62,9 +62,13 @@ def test_render_unit_points_at_this_install(monkeypatch: pytest.MonkeyPatch) -> 
 
     unit = service._render_unit()
 
-    assert "ExecStart=/opt/leckerli/bin/leckerli serve --camera" in unit
-    assert "--config /etc/leckerli/config.json" in unit
-    assert "{exec_start}" not in unit
+    # The recordings of the service do not go to the data folder of root.
+    assert (
+        "ExecStart=/opt/leckerli/bin/leckerli serve --camera --config /etc/leckerli/config.json"
+        " --recordings-dir /var/lib/leckerli/recordings" in unit
+    )
+    # No placeholder is left.
+    assert "{" not in unit
     assert "MemoryMax=448M" in unit
 
 

@@ -28,7 +28,18 @@ LINK_PATH = Path("/usr/local/bin/leckerli")
 # setting is saved. Removing the service leaves the file: it holds the settings
 # of the user.
 CONFIG_PATH = Path("/etc/leckerli/config.json")
-SERVICE_ARGS = ("serve", "--camera", "--config", str(CONFIG_PATH))
+# Where the service keeps its recordings. On the command line they go to the
+# XDG data folder of the user, but the service runs as root, whose folder under
+# /root the user of the Pi cannot read. The server makes the folder.
+RECORDINGS_DIR = Path("/var/lib/leckerli/recordings")
+SERVICE_ARGS = (
+    "serve",
+    "--camera",
+    "--config",
+    str(CONFIG_PATH),
+    "--recordings-dir",
+    str(RECORDINGS_DIR),
+)
 
 
 def _leckerli_executable() -> str:
@@ -135,6 +146,7 @@ def install() -> None:
 def uninstall() -> None:
     """Remove the unit, the login banner and the link on the PATH.
 
+    The config file and the recordings stay: they belong to the user.
     Idempotent; must run as root.
     """
     _require_root("removing the service")
