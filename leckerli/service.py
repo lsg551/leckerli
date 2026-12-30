@@ -8,6 +8,7 @@ hardcoded paths.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -32,6 +33,10 @@ CONFIG_PATH = Path("/etc/leckerli/config.json")
 # XDG data folder of the user, but the service runs as root, whose folder under
 # /root the user of the Pi cannot read. The server makes the folder.
 RECORDINGS_DIR = Path("/var/lib/leckerli/recordings")
+# The folder that makes journald keep the journal on the card instead of in
+# RAM. Debian leaves it out, and the installer makes it (`_keep_journal`).
+# Removing the service leaves it alone, and the journal with it.
+JOURNAL_DIR = Path("/var/log/journal")
 SERVICE_ARGS = (
     "serve",
     "--camera",
@@ -140,6 +145,31 @@ def _warn_without_hardware_watchdog() -> None:
         )
 
 
+def _keep_journal() -> None:
+    """Keep the journal on the card, so that it survives a power cut.
+
+    journald keeps the journal in RAM for as long as /var/log/journal does not
+    exist. The folder is made here, then journald is asked to flush: it moves
+    the journal of this boot onto the card and writes there from now on,
+    rather than only from its next start on. The rules that systemd applies
+    to the folder at every boot (its owner, and who may read it without being
+    root) are applied right away as well, so that the folder is at once as a
+    boot would make it. The size of the journal is left to journald. An
+    installation that finds the folder changes nothing.
+    """
+    if JOURNAL_DIR.exists():
+        return
+    JOURNAL_DIR.mkdir(mode=0o2755)
+    for command in (
+        ("journalctl", "--flush"),
+        ("systemd-tmpfiles", "--create", f"--prefix={JOURNAL_DIR}"),
+    ):
+        # A command that is not installed raises OSError. The system then does
+        # without what the command does, and the journal is kept all the same.
+        with contextlib.suppress(OSError):
+            subprocess.run(command, capture_output=True, check=False)
+
+
 def install() -> None:
     """Set the service up: unit, login banner, link on the PATH, and start the unit.
 
@@ -149,6 +179,7 @@ def install() -> None:
     UNIT_PATH.write_text(_render_unit())
 
     _warn_without_hardware_watchdog()
+    _keep_journal()
     _systemctl("daemon-reload")
     # `enable --now` leaves a running service alone, so an update would keep
     # the old code running. `restart` also starts a stopped service.
@@ -166,7 +197,8 @@ def install() -> None:
 def uninstall() -> None:
     """Remove the unit, the login banner and the link on the PATH.
 
-    The config file and the recordings stay: they belong to the user.
+    The config file and the recordings stay: they belong to the user. So does
+    the journal on the card: removing the service must not erase what it did.
     Idempotent; must run as root.
     """
     _require_root("removing the service")

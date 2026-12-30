@@ -23,6 +23,30 @@ class Result:
         self.stderr = stderr
 
 
+@pytest.fixture(autouse=True)
+def journal_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The folder of the journal, in the folder of the test: no test makes the real one."""
+    path = tmp_path / "journal"
+    monkeypatch.setattr(service, "JOURNAL_DIR", path)
+    return path
+
+
+@pytest.fixture(autouse=True)
+def commands(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
+    """Note the commands of `_keep_journal` instead of running them.
+
+    They are the commands that the installer runs next to `systemctl`.
+    """
+    calls: list[tuple[str, ...]] = []
+
+    def fake_run(command: tuple[str, ...], **kwargs: object) -> Result:
+        calls.append(tuple(command))
+        return Result()
+
+    monkeypatch.setattr(service.subprocess, "run", fake_run)
+    return calls
+
+
 @pytest.fixture
 def unit_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     path = tmp_path / "leckerli.service"
@@ -183,6 +207,34 @@ def test_install_warns_when_the_hardware_watchdog_is_off(
     assert unit_path.exists()
     warnings = [entry["event"] for entry in logs if entry["log_level"] == "warning"]
     assert warnings == (["the hardware watchdog of the system is off"] if warns else [])
+
+
+def test_install_keeps_the_journal_on_the_card(
+    unit_path: Path,
+    motd_path: Path,
+    link_path: Path,
+    journal_dir: Path,
+    commands: list[tuple[str, ...]],
+    systemctl_calls: list[tuple[str, ...]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(service, "_leckerli_executable", lambda: "/usr/bin/leckerli")
+
+    service.install()
+
+    # journald is asked to flush the journal into the new folder, and the
+    # rules of systemd for the folder are applied to it.
+    assert journal_dir.is_dir()
+    assert commands == [
+        ("journalctl", "--flush"),
+        ("systemd-tmpfiles", "--create", f"--prefix={journal_dir}"),
+    ]
+
+    # An installation that finds the folder changes nothing more of it.
+    commands.clear()
+    service.install()
+
+    assert commands == []
 
 
 def test_install_replaces_an_old_link(link_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

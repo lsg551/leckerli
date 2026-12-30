@@ -80,6 +80,9 @@ function assert_installed {
     [ -x /etc/update-motd.d/01-leckerli ] || fail "the login banner is missing"
     grep -qx 'dtoverlay=pwm-2chan' /boot/firmware/config.txt || fail "PWM is not enabled in config.txt"
     grep -qx '/usr/local/bin/dtoverlay pwm-2chan' "$CALLS" || fail "the PWM overlay was not loaded"
+    # The container has no journalctl or systemd-tmpfiles: the installer must
+    # do without them and still make the folder that keeps the journal.
+    [ -d /var/log/journal ] || fail "the journal is not kept across reboots"
     assert_web_ui
 }
 
@@ -194,6 +197,7 @@ function test_fake {
     leckerli service uninstall
     [ ! -e /etc/systemd/system/leckerli.service ] || fail "the unit is still there after the uninstall"
     [ ! -L /usr/local/bin/leckerli ] || fail "the link is still there after the uninstall"
+    [ -d /var/log/journal ] || fail "the uninstall removed the journal of the system"
 
     # The first installer left its old binary at that path. A file there must
     # not fail the installation: it is left alone and reported.
