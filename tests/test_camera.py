@@ -70,20 +70,8 @@ def test_picamera2_source_sets_the_camera_up_for_video_and_releases_it() -> None
 
     assert not camera.started
     assert camera.closed
-    assert "quality" not in camera.options
     # The log says that the camera ran, and that it was closed afterwards.
     assert [entry["event"] for entry in logs] == ["camera started", "camera stopped"]
-
-
-def test_picamera2_source_restores_previous_quality() -> None:
-    camera = FakeCamera()
-    camera.options["quality"] = 55
-
-    frames = source_for(camera).frames()
-    next(frames)
-    frames.close()
-
-    assert camera.options["quality"] == 55
 
 
 def test_picamera2_source_releases_camera_when_start_fails() -> None:

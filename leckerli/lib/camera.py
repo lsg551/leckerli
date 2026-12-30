@@ -301,7 +301,6 @@ class Picamera2Source(FrameSource):
             camera_factory: Creates the camera. It is called again for every
                 start, so the device is only held while frames are consumed.
             jpeg_quality: JPEG quality applied while this source is streaming.
-                The camera's own setting is restored afterwards.
             encoder_factory: Creates the encoder of a recording, e.g.
                 picamera2's `H264Encoder`. picamera2 stays out of this module,
                 so that fakes can stand in.
@@ -366,7 +365,6 @@ class Picamera2Source(FrameSource):
     @override
     def frames(self) -> Generator[bytes, None, None]:
         camera = self._camera_factory()
-        previous_quality = camera.options.get("quality")
         camera.options["quality"] = self.jpeg_quality
         started = False
         self._camera = camera
@@ -387,10 +385,6 @@ class Picamera2Source(FrameSource):
                 yield buffer.getvalue()
         finally:
             self._camera = None
-            if previous_quality is None:
-                camera.options.pop("quality", None)
-            else:
-                camera.options["quality"] = previous_quality
 
             if started:
                 camera.stop()
