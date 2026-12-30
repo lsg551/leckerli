@@ -1,0 +1,355 @@
+/* The activity page. The HTML the server sends carries no classes, so its
+   look is set here. Built into app.css by `just css`.
+
+   A day is a square whose colour is its number of treats (data-level): grey
+   without a treat, then from a pale tint of the logo to its darkest colour. */
+#activity {
+    /* What the page shows around the graph: its margins, the title, the
+       line above the graph, the weekday letters and the legend. */
+    --page: 12.5rem;
+    /* 53 rows and the 52 gaps between them, a gap being 0.3 of a square. */
+    --cell: min(0.625rem, calc((100dvh - var(--page)) / 68.6));
+    --gap: calc(var(--cell) * 0.3);
+    display: grid;
+    gap: 0.75rem;
+    margin-block: 0.5rem 0;
+}
+
+#activity-summary {
+    margin: 0;
+    color: var(--color-gray-700);
+}
+
+#activity [data-level="0"] {
+    background: var(--color-gray-100);
+}
+
+#activity [data-level="1"] {
+    background: var(--color-biscuit-pale);
+}
+
+#activity [data-level="2"] {
+    background: var(--color-biscuit-light);
+}
+
+#activity [data-level="3"] {
+    background: var(--color-biscuit-mid);
+}
+
+#activity [data-level="4"] {
+    background: var(--color-biscuit-dark);
+}
+
+/* The squares have one size (--cell), with --gap between them, a share of
+   the size. On a phone the graph is turned: the days of the week are seven
+   columns and every week a row, read from top to bottom in the order of
+   time. The squares shrink with the height of the screen, so that the
+   title, the line above the graph, the graph and the legend fit on it
+   without scrolling: the 53 rows get the height that is left of the screen
+   (the rest of the page takes about `--page`), and never more than the size
+   the squares have on a wide screen. The seven columns stand in the middle
+   of the page. The month names stand in the margin to their left (the
+   script of the page puts each one at the row of the day that names its
+   month), the weekday letters above them, in the same grid as the squares,
+   so that they line up. */
+#activity-plot {
+    position: relative;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    grid-template-rows: auto auto;
+    column-gap: 0.5rem;
+    row-gap: 0.25rem;
+}
+
+#activity-months {
+    grid-column: 1;
+    grid-row: 2;
+    position: relative;
+    color: var(--color-gray-500);
+    font-size: 0.6875rem;
+}
+
+#activity-months span {
+    position: absolute;
+    top: 0;
+    right: 0;
+}
+
+#activity-weekdays {
+    grid-column: 2;
+    grid-row: 1;
+    display: grid;
+    grid-template-columns: repeat(7, var(--cell));
+    column-gap: var(--gap);
+    color: var(--color-gray-500);
+    font-size: 0.6875rem;
+    text-align: center;
+}
+
+/* A column is as wide as a square, which holds a letter and not the name of
+   the day: the letter is shown, from data-letter. */
+#activity-weekdays span {
+    font-size: 0;
+}
+
+#activity-weekdays span::before {
+    content: attr(data-letter);
+    font-size: 0.6875rem;
+}
+
+/* The squares are laid out by the grid here; the rows of a week that the
+   server sends (for screen readers) get no box of their own. The grid is the
+   reference for where the month names go. */
+#activity-graph {
+    grid-column: 2;
+    grid-row: 2;
+    position: relative;
+    display: grid;
+    grid-template-columns: repeat(7, var(--cell));
+    grid-auto-rows: var(--cell);
+    grid-auto-flow: row;
+    gap: var(--gap);
+}
+
+#activity-graph [role="row"] {
+    display: contents;
+}
+
+/* The stylesheet pins every square to its day of the week: a column on a
+   phone, a row on a wide screen. A week that the edge of the range cuts (the
+   oldest week may start on any day, a year on any day of January) therefore
+   keeps its days in place instead of sliding up. */
+#activity-graph [data-weekday="1"] {
+    grid-column-start: 1;
+}
+
+#activity-graph [data-weekday="2"] {
+    grid-column-start: 2;
+}
+
+#activity-graph [data-weekday="3"] {
+    grid-column-start: 3;
+}
+
+#activity-graph [data-weekday="4"] {
+    grid-column-start: 4;
+}
+
+#activity-graph [data-weekday="5"] {
+    grid-column-start: 5;
+}
+
+#activity-graph [data-weekday="6"] {
+    grid-column-start: 6;
+}
+
+#activity-graph [data-weekday="7"] {
+    grid-column-start: 7;
+}
+
+#activity-graph [role="gridcell"] {
+    border-radius: 0.125rem;
+}
+
+#activity-graph [role="gridcell"]:focus-visible {
+    outline: 2px solid var(--color-biscuit-dark);
+    outline-offset: 1px;
+}
+
+/* On a wide screen the graph looks like the one of GitHub: the days of the
+   week are rows and every week a column, from left to right. The squares
+   share the width of the page; the month names stand above the graph, each
+   one at the column of the day that names its month, and every other day of
+   the week (Monday, Wednesday, Friday and Sunday) names the rows from the
+   margin on the left. */
+@media (min-width: 40rem) {
+    #activity {
+        /* The squares keep their size: the screen is tall enough, and the
+           squares share the width of the page anyway. */
+        --cell: 0.625rem;
+        --gap: 0.1875rem;
+        margin-block-end: 1.5rem;
+    }
+
+    /* More room between the line and the graph than between the rest. */
+    #activity-summary {
+        margin-block-end: 0.5rem;
+    }
+
+    #activity-plot {
+        grid-template-columns: 2.5rem minmax(0, 1fr);
+        grid-template-rows: 1.25rem auto;
+    }
+
+    #activity-months {
+        grid-column: 2;
+        grid-row: 1;
+        font-size: 0.75rem;
+    }
+
+    /* Above the graph the names are placed from the left. */
+    #activity-months span {
+        right: auto;
+    }
+
+    #activity-weekdays {
+        position: absolute;
+        top: 1.5rem;
+        bottom: 0;
+        left: 0;
+        width: 2rem;
+        /* Out of the grid of the graph: it stands in the margin on its own. */
+        grid-column: auto;
+        grid-row: auto;
+        display: grid;
+        /* One row per day of the week; the names take the width of the margin. */
+        grid-template-columns: none;
+        /* Rows that may be smaller than the name in them: each one is as
+           high as a row of squares, and the name is centred in it. */
+        grid-template-rows: repeat(7, minmax(0, 1fr));
+        row-gap: var(--gap);
+        align-items: center;
+        font-size: 0.75rem;
+        line-height: 1;
+        text-align: start;
+    }
+
+    /* The names of the days are shown again, in place of their letters. */
+    #activity-weekdays span {
+        font-size: 0.75rem;
+    }
+
+    #activity-weekdays span::before {
+        content: none;
+    }
+
+    #activity-weekdays span:nth-child(even) {
+        visibility: hidden;
+    }
+
+    #activity-graph {
+        justify-self: stretch;
+        grid-template-columns: none;
+        grid-template-rows: repeat(7, auto);
+        grid-auto-flow: column;
+        grid-auto-columns: minmax(0, 1fr);
+    }
+
+    /* The squares are as high as they are wide. */
+    #activity-graph [role="gridcell"] {
+        aspect-ratio: 1;
+    }
+
+    #activity-graph [data-weekday="1"] {
+        grid-column-start: auto;
+        grid-row-start: 1;
+    }
+
+    #activity-graph [data-weekday="2"] {
+        grid-column-start: auto;
+        grid-row-start: 2;
+    }
+
+    #activity-graph [data-weekday="3"] {
+        grid-column-start: auto;
+        grid-row-start: 3;
+    }
+
+    #activity-graph [data-weekday="4"] {
+        grid-column-start: auto;
+        grid-row-start: 4;
+    }
+
+    #activity-graph [data-weekday="5"] {
+        grid-column-start: auto;
+        grid-row-start: 5;
+    }
+
+    #activity-graph [data-weekday="6"] {
+        grid-column-start: auto;
+        grid-row-start: 6;
+    }
+
+    #activity-graph [data-weekday="7"] {
+        grid-column-start: auto;
+        grid-row-start: 7;
+    }
+}
+
+/* What a square says when it is pointed at, tapped or reached with the
+   keyboard (see activity.html). The script of the page puts it above the
+   square, in the margin of the screen. */
+#activity-tip {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    padding: 0.25rem 0.5rem;
+    border: 0;
+    border-radius: var(--radius-md);
+    background: var(--color-gray-900);
+    color: var(--color-white);
+    font-size: 0.75rem;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+/* The legend stands under the graph, centred on a phone and at the right on
+   a wide screen, as on GitHub. Its swatches are the size of the squares and
+   lie as far apart. */
+#activity-legend {
+    display: grid;
+    /* The two words get the same room, one on each side of the swatches, so
+       that the swatches stand exactly in the middle of the page, under the
+       squares. The words stand next to the swatches, a little away. */
+    grid-template-columns: 1fr auto 1fr;
+    column-gap: 0.25rem;
+    align-items: center;
+    margin: 0;
+    color: var(--color-gray-500);
+    font-size: 0.75rem;
+}
+
+#activity-legend > span:first-child {
+    justify-self: end;
+}
+
+#activity-legend > span:last-child {
+    justify-self: start;
+}
+
+#activity-legend > span:nth-child(2) {
+    display: inline-flex;
+    /* The swatches lie as far apart as the squares. */
+    gap: var(--gap);
+}
+
+#activity-legend [data-level] {
+    width: var(--cell);
+    height: var(--cell);
+    border-radius: 0.125rem;
+}
+
+/* On a wide screen the legend stands at the right of the graph, as on
+   GitHub. (This rule comes after the one for phones: both name the legend,
+   so the later one is the one that holds on a wide screen.) */
+@media (min-width: 40rem) {
+    #activity-legend {
+        grid-template-columns: auto auto auto;
+        justify-content: end;
+    }
+
+    #activity-legend > span:nth-child(2) {
+        gap: 0.25rem;
+    }
+}
+
+/* The years stand at the right of the title row, like the count on the
+   recordings page. */
+#activity-year {
+    margin-left: auto;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--color-gray-300);
+    border-radius: var(--radius-md);
+    background: var(--color-white);
+    color: inherit;
+}

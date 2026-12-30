@@ -32,6 +32,7 @@ build:
 # Start the server for development on port 8000, restarting it on changes
 [group("build")]
 dev:
+    uv run python tests/dev/activity.py --if-missing
     uvx watchfiles --filter python "uv run leckerli serve --mock-servo -a localhost -p 8000" leckerli
 
 # Like `dev`, with a moving test pattern from FFmpeg as the camera, so no Pi
@@ -40,6 +41,7 @@ dev:
 # Start the server for development on port 8000 with a test picture as the camera. Needs FFmpeg
 [group("build")]
 dev-camera:
+    uv run python tests/dev/activity.py --if-missing
     uvx watchfiles --filter python \
         "bash -c 'ffmpeg -v error -re -f lavfi -i testsrc=size=640x480:rate=10 -c:v mjpeg -q:v 5 -f mjpeg - | uv run leckerli serve --camera-stdin --mock-servo -a localhost -p 8000'" \
         leckerli

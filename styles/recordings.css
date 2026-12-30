@@ -1,0 +1,122 @@
+/* The recordings page. The HTML the server sends carries no classes, so its
+   look is set here. Built into app.css by `just css`. */
+
+/* The recordings page comes from the server without classes as well: the
+   count in the heading row, a block of notes and warnings one per line, then
+   one box per recording. The block, or the line of an empty list, leaves
+   space below. */
+#recordings-summary {
+    margin-left: auto;
+    font-size: 0.875rem;
+    color: var(--color-gray-500);
+    white-space: nowrap;
+}
+
+#recordings > p {
+    margin: 0 0 1rem;
+    color: var(--color-gray-500);
+}
+
+#recordings-status {
+    display: grid;
+    gap: 0.25rem;
+}
+
+/* A warning is marked with <strong>, as the HTML carries no classes: in light
+   red, but in the weight of the text around it. The settings page warns of
+   a missing camera in the same way. */
+#recordings-status strong,
+#settings fieldset > strong {
+    justify-self: start;
+    padding: 0.125rem 0.5rem;
+    border-radius: 9999px;
+    background: var(--color-red-100);
+    color: var(--color-red-800);
+    font-weight: inherit;
+}
+
+#recordings-status a {
+    color: var(--color-gray-900);
+    text-decoration: underline;
+}
+
+/* One box per recording. A column may shrink below its content, so that a
+   video, which is 300 pixels wide before it loads, cannot push the box past
+   the screen on a narrow phone. */
+#recordings ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr));
+    gap: 1rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+#recordings li {
+    display: grid;
+    gap: 0.5rem;
+    min-width: 0;
+    padding: 0.75rem;
+    border: 1px solid var(--color-gray-200);
+    border-radius: var(--radius-lg);
+    color: var(--color-gray-500);
+    font-size: 0.875rem;
+}
+
+#recordings li > * {
+    min-width: 0;
+}
+
+#recordings video {
+    width: 100%;
+    aspect-ratio: 4 / 3;
+    border-radius: var(--radius-md);
+    background: var(--color-gray-100);
+}
+
+/* When a recording started matters most; the rest is a detail. */
+#recordings time {
+    color: var(--color-gray-900);
+    font-weight: 600;
+}
+
+#recordings li > p {
+    margin: 0;
+}
+
+/* Download and delete are icon buttons of one size, at the right of their
+   row; they wrap on a narrow box. */
+#recordings li > p:last-child {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+#recordings li a,
+#recordings li button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 2.25rem;
+    height: 2.25rem;
+    padding: 0;
+    border-radius: 9999px;
+    background: var(--color-gray-100);
+    color: var(--color-gray-900);
+}
+
+#recordings li button:not(:disabled) {
+    cursor: pointer;
+}
+
+#recordings li svg {
+    width: 1.125rem;
+    height: 1.125rem;
+}
+
+/* Delete warns with its colour, as Restore defaults does. */
+#recordings button[hx-delete] {
+    background: var(--color-red-100);
+    color: var(--color-red-800);
+}

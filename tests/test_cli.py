@@ -7,6 +7,7 @@ import pytest
 import structlog
 
 from leckerli import cli
+from leckerli.activity import DISPENSE, Activity
 from leckerli.lib import camera, motor
 from leckerli.lib.camera import Picamera2Source, StdinMjpegSource
 from leckerli.settings import Settings, SettingsStore
@@ -22,6 +23,8 @@ def test_serve_defaults() -> None:
     assert args.mock_servo is False
     assert args.config == cli.default_config_path()
     assert args.recordings_dir == cli.default_recordings_dir()
+    assert args.data_dir == cli.default_data_dir()
+    assert args.data_dir / "recordings" == args.recordings_dir
     assert args.log_level == "info"
     assert args.log_format == "auto"
 
@@ -56,6 +59,7 @@ def test_env_defaults_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("LECKERLI_PORT", "9000")
     monkeypatch.setenv("LECKERLI_CONFIG", "/tmp/leckerli.json")
     monkeypatch.setenv("LECKERLI_RECORDINGS_DIR", "/tmp/recordings")
+    monkeypatch.setenv("LECKERLI_DATA_DIR", "/tmp/data")
     argv = ["serve"]
     args = cli._gather_args(argv)
 
@@ -64,6 +68,7 @@ def test_env_defaults_are_applied(monkeypatch: pytest.MonkeyPatch) -> None:
     assert args.port == 9000
     assert args.config == Path("/tmp/leckerli.json")
     assert args.recordings_dir == Path("/tmp/recordings")
+    assert args.data_dir == Path("/tmp/data")
 
 
 def test_explicit_flag_beats_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -199,6 +204,7 @@ def test_serve_passes_the_options_to_the_server(
 
     config_file = tmp_path / "config.json"
     recordings = tmp_path / "recordings"
+    data = tmp_path / "data"
     cli.run(
         [
             "serve",
@@ -210,6 +216,8 @@ def test_serve_passes_the_options_to_the_server(
             str(config_file),
             "--recordings-dir",
             str(recordings),
+            "--data-dir",
+            str(data),
         ]
     )
 
@@ -217,6 +225,11 @@ def test_serve_passes_the_options_to_the_server(
     settings = created.pop("settings")
     assert isinstance(settings, SettingsStore)
     assert settings.path == config_file
+    # The activity log is kept in the data folder.
+    activity = created.pop("activity")
+    assert isinstance(activity, Activity)
+    assert activity.path == data / "activity.jsonl"
+    assert activity.counts(DISPENSE) == {}
     assert settings.current == Settings()
     assert created == {
         "host": "127.0.0.1",

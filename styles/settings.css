@@ -1,0 +1,208 @@
+/* The settings page. The HTML the server sends carries no classes, so its
+   look is set here. Built into app.css by `just css`. */
+
+/* The settings form comes from the server without classes as well. It holds
+   one group per subject, with a label and an input for every setting. The
+   buttons that save it are in the bar at the bottom of the page (see
+   #settings-bar). */
+#settings {
+    display: grid;
+    gap: 1.5rem;
+    margin-block: 1.5rem;
+}
+
+#settings form {
+    display: grid;
+    gap: 1rem;
+    text-align: left;
+}
+
+#settings fieldset {
+    display: grid;
+    gap: 0.5rem;
+    margin: 0;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--color-gray-200);
+    border-radius: var(--radius-lg);
+}
+
+#settings legend {
+    padding: 0 0.25rem;
+    font-weight: 600;
+    color: var(--color-gray-700);
+}
+
+/* The "i" after the title of a group opens the box that says what the group
+   is for (see leckerli/server/html.py). The popover of the browser opens and
+   closes it on a click or a tap, the script of the page on hover; the cursor
+   over the "i" is a question mark. The icon stays light until it is pointed
+   at or reached with the keyboard, and it is smaller where there is room to
+   aim. Its padding makes it easier to hit without showing. */
+#settings legend button[popovertarget] {
+    display: inline-flex;
+    vertical-align: middle;
+    margin-left: 0.25rem;
+    padding: 0.125rem;
+    border: 0;
+    border-radius: 9999px;
+    background: none;
+    color: var(--color-gray-400);
+    cursor: help;
+}
+
+#settings legend button[popovertarget]:is(:hover, :focus-visible) {
+    color: var(--color-gray-600);
+}
+
+#settings legend svg {
+    width: 1.125rem;
+    height: 1.125rem;
+}
+
+@media (min-width: 40rem) {
+    #settings legend svg {
+        width: 0.875rem;
+        height: 0.875rem;
+    }
+}
+
+/* The box opens under the "i" that opened it, starting at the "i" and as wide
+   as its text, over the first rows of the group. A popover is not laid out in
+   the page, so it is anchored to its button; a browser without that puts it in
+   the middle of the screen. Should it not fit, it is flipped up, or to the
+   left of the "i", or both. */
+#settings [popover] {
+    position: absolute;
+    inset: auto;
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    width: fit-content;
+    max-width: min(28rem, calc(100vw - 9rem));
+    margin-block: 0.25rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--color-gray-200);
+    border-radius: var(--radius-md);
+    background: var(--color-white);
+    box-shadow: 0 4px 12px rgb(0 0 0 / 0.1);
+    font-size: 0.875rem;
+    font-weight: 400;
+    color: var(--color-gray-700);
+    /* The text of a group may hold line breaks. */
+    white-space: pre-line;
+}
+
+#settings label {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    color: var(--color-gray-700);
+}
+
+#settings input {
+    width: 6rem;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--color-gray-300);
+    border-radius: var(--radius-md);
+    background: var(--color-white);
+    text-align: right;
+}
+
+#settings select {
+    width: 8rem;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--color-gray-300);
+    border-radius: var(--radius-md);
+    background: var(--color-white);
+    color: inherit;
+}
+
+#bitrate-hint {
+    font-size: 0.75rem;
+    color: var(--color-gray-500);
+}
+
+:is(#settings, #settings-bar) button {
+    padding: 0.5rem 1rem;
+    border-radius: 9999px;
+    background: var(--color-gray-100);
+    font-weight: 600;
+    color: var(--color-gray-900);
+}
+
+:is(#settings, #settings-bar) button:not(:disabled) {
+    cursor: pointer;
+}
+
+/* Restore defaults warns with its colour: it replaces the owner's own values.
+   It is enabled only while a value differs from the defaults. */
+#restore-defaults:not(:disabled) {
+    background: var(--color-red-100);
+    color: var(--color-red-800);
+}
+
+/* Save is disabled until an input differs from the stored value (see
+   settings.html); Restore defaults while the defaults are set. */
+:is(#settings, #settings-bar) button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+}
+
+/* The buttons stand in a bar at the bottom of the screen, as Dispense does on
+   the main page, so that Save is always in reach. The bar stays at the bottom
+   while the page is scrolled, and keeps clear of the home indicator of an
+   iPhone. Save takes the room that Restore defaults leaves. */
+#settings-bar {
+    position: sticky;
+    bottom: 0;
+    margin-top: auto;
+    padding: 0.5rem 0 max(1rem, env(safe-area-inset-bottom));
+    background: var(--color-white);
+}
+
+#settings-actions {
+    display: flex;
+    gap: 0.75rem;
+}
+
+#save {
+    flex: 1;
+}
+
+/* An enabled Save asks for the save as Restore defaults warns: in a light
+   tone of its colour. */
+#settings-bar #save:not(:disabled) {
+    background: var(--color-green-100);
+    color: var(--color-green-800);
+}
+
+/* What the server says about a save stands above the buttons. It is red,
+   because the settings were refused or could not be stored, unless the
+   server marked it as saved (data-saved): then the box is grey with the text
+   in bold, and a click on it makes it go away. Nothing shows while there is
+   nothing to say. */
+#settings-message:not(:empty) {
+    margin-bottom: 0.5rem;
+    padding: 0.25rem 0.75rem;
+    border-radius: var(--radius-lg);
+    background: var(--color-red-100);
+    color: var(--color-red-800);
+    font-size: 0.875rem;
+    text-align: center;
+}
+
+#settings-message:has([data-saved]) {
+    background: var(--color-gray-100);
+    color: var(--color-gray-900);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+/* A setting that is switched on or off is a box to tick, in the green of the
+   Dispense button. */
+#settings input[type="checkbox"] {
+    width: 1.25rem;
+    height: 1.25rem;
+    padding: 0;
+    accent-color: var(--color-green-600);
+}

@@ -10,6 +10,8 @@ from __future__ import annotations
 import html
 import math
 import traceback
+from collections.abc import Mapping, Sequence
+from datetime import date, timedelta
 
 from ..settings import (
     CHOICES,
@@ -318,3 +320,177 @@ def recordings_html(
     )
     listing = f"<ul>{boxes}</ul>" if recordings else "<p>No recordings yet.</p>"
     return summary + status + listing
+
+
+# The names of the days and the months, in English as the rest of the page: the
+# device may run in any locale.
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+_MONTHS = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
+# The colours of a day in the graph of the activity: no treat, then more and
+# more treats (`data-level`); the stylesheet gives them their colour.
+_LEVELS = 5
+
+
+def _quartiles(counts: list[int]) -> list[int]:
+    """Give the counts that split the days with treats into four groups.
+
+    Args:
+        counts: How many treats each day with treats had, in any order.
+
+    Returns:
+        The first, second and third quartile, lowest first. A day is darker
+        than the days below each quartile its count is above, as GitHub does
+        it. Nothing when no day has a treat.
+    """
+    ordered = sorted(counts)
+    if not ordered:
+        return []
+    return [ordered[max(0, len(ordered) * quarter // 4 - 1)] for quarter in (1, 2, 3)]
+
+
+def _ordinal(number: int) -> str:
+    """Give a day of a month with the ending that follows it in a date.
+
+    Args:
+        number: The day of a month.
+
+    Returns:
+        The number with its ending: 1st, 2nd, 3rd, 4th, 21st, 22nd, 23rd.
+    """
+    if 10 <= number % 100 <= 20:
+        return f"{number}th"
+    ending = {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
+    return f"{number}{ending}"
+
+
+def _month_names(days: Sequence[date]) -> list[date]:
+    """Give the day that names each month in the graph.
+
+    A month is named at its first day when that is a Monday, a Tuesday or a
+    Wednesday: the week of that day then holds more days of the new month
+    than of the old. Otherwise it is named at the Monday after its first day,
+    so that no name stands over a week that mostly belongs to the month
+    before. The month the range starts in is cut; it is named at the first
+    day shown, unless the next name would stand over the same week or the
+    one next to it, as happens to the last days of December next to the first
+    week of January.
+
+    Args:
+        days: The days shown, the oldest first and without a gap.
+
+    Returns:
+        The day that names each month, the oldest first. A month whose day
+        lies outside the days shown is not named.
+    """
+    anchors: list[date] = []
+    for day in days:
+        if day.day == 1 or not anchors:
+            # The first day shown names its month where it is: there is no
+            # month before it in the graph.
+            monday_after = day.weekday() > 2 and len(anchors) > 0
+            anchors.append(day + timedelta(days=7 - day.weekday()) if monday_after else day)
+    shown = set(days)
+    anchors = [anchor for anchor in anchors if anchor in shown]
+
+    def column(day: date) -> int:
+        """Give the week a day lies in, counted from the first week shown."""
+        return (day - days[0]).days // 7
+
+    # A name needs the week after it free before the next name: otherwise the
+    # month that starts there is the one named.
+    return [
+        anchor
+        for index, anchor in enumerate(anchors)
+        if index == len(anchors) - 1 or column(anchors[index + 1]) - column(anchor) >= 2
+    ]
+
+
+def activity_html(
+    days: Mapping[date, int], *, today: date, year: int | None, first: date | None
+) -> str:
+    """Build what the activity page shows: one square per day, coloured by its treats.
+
+    The squares are grouped in weeks from Monday to Sunday, the oldest week
+    first, so that they are read in the order of time on every screen: from
+    left to right on a wide screen, from top to bottom on a phone
+    (`styles/activity.css`). The script of the page places the month names
+    and shows what a square says when it is pointed at (`data-tip`). Each
+    square says its day and its treats as its accessible name (`aria-label`)
+    for a screen reader.
+
+    Args:
+        days: The treats on each day shown, the oldest first and without a
+            gap between the days.
+        today: The day the device is in.
+        year: The calendar year shown, or None for the last year.
+        first: The first day a treat was dispensed on, or None when none was.
+
+    Returns:
+        An HTML fragment for the page.
+    """
+    thresholds = _quartiles([count for count in days.values() if count])
+
+    def level(count: int) -> int:
+        return 1 + sum(count > limit for limit in thresholds) if count else 0
+
+    newest = list(days)[-1]
+    # The day that names a month carries data-month, for the script of the page.
+    names = _month_names(list(days))
+    weeks: list[list[str]] = []
+    months = [
+        f'<span data-month="{day:%Y-%m}">{_MONTHS[day.month - 1][:3]}</span>' for day in names
+    ]
+    previous: date | None = None
+    for day, count in days.items():
+        if previous is None or day.weekday() == 0:
+            weeks.append([])
+        previous = day
+        treats = "no treats" if count == 0 else f"{count} treat" + ("" if count == 1 else "s")
+        month = f' data-month="{day:%Y-%m}"' if day in names else ""
+        weeks[-1].append(
+            f'<div role="gridcell" data-date="{day.isoformat()}" data-level="{level(count)}"'
+            f' data-weekday="{day.isoweekday()}"{month}'
+            f' tabindex="{0 if day == newest else -1}"'
+            f' data-tip="{treats.capitalize()} on {_MONTHS[day.month - 1]} {_ordinal(day.day)}"'
+            f' aria-label="{treats.capitalize()} on {_WEEKDAYS[day.weekday()]},'
+            f' {day.day} {_MONTHS[day.month - 1]} {day.year}"></div>'
+        )
+
+    total = sum(days.values())
+    options = ['<option value=""' + (" selected" if year is None else "") + ">Last Year</option>"]
+    for number in range(today.year, first.year - 1 if first else today.year, -1):
+        options.append(
+            f'<option value="{number}"{" selected" if number == year else ""}>{number}</option>'
+        )
+    return (
+        f'<p id="activity-summary">{total:,} treat{"" if total == 1 else "s"} in '
+        f"{'the last year' if year is None else year}</p>"
+        '<div id="activity-plot">'
+        f'<div id="activity-months" aria-hidden="true">{"".join(months)}</div>'
+        '<div id="activity-weekdays" aria-hidden="true">'
+        + "".join(f'<span data-letter="{name[0]}">{name[:3]}</span>' for name in _WEEKDAYS)
+        + "</div>"
+        '<div id="activity-graph" role="grid" aria-label="Treats per day">'
+        + "".join(f'<div role="row">{"".join(week)}</div>' for week in weeks)
+        + "</div></div>"
+        '<p id="activity-legend" aria-hidden="true"><span>Less</span><span>'
+        + "".join(f'<span data-level="{number}"></span>' for number in range(_LEVELS))
+        + "</span><span>More</span></p>"
+        '<select id="activity-year" name="year" aria-label="Year" hx-swap-oob="true"'
+        ' hx-get="/api/activity" hx-trigger="change" hx-include="this" hx-target="#activity">'
+        + "".join(options)
+        + "</select>"
+    )

@@ -13,10 +13,11 @@ import structlog
 
 from . import __version__, service, watchdog
 from . import logging as log_config
+from .activity import Activity
 from .lib import motor
 from .lib.camera import Camera, FrameSource, Picamera2Source, StdinMjpegSource
 from .server.api import create_server
-from .settings import SettingsStore, default_config_path, default_recordings_dir
+from .settings import SettingsStore, default_config_path, default_data_dir, default_recordings_dir
 
 log = structlog.get_logger(__name__)
 
@@ -32,6 +33,7 @@ _ENV_OPTIONS: dict[str, tuple[str, Callable[[str], object], tuple[str, ...]]] = 
     "port": ("LECKERLI_PORT", int, ("-p", "--port")),
     "config": ("LECKERLI_CONFIG", Path, ("--config",)),
     "recordings_dir": ("LECKERLI_RECORDINGS_DIR", Path, ("--recordings-dir",)),
+    "data_dir": ("LECKERLI_DATA_DIR", Path, ("--data-dir",)),
     "log_level": ("LECKERLI_LOG_LEVEL", str, ("--log-level",)),
     "log_format": ("LECKERLI_LOG_FORMAT", str, ("--log-format",)),
 }
@@ -88,6 +90,13 @@ def _gather_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=default_recordings_dir(),
         metavar="PATH",
         help="folder for the recordings of dispenses",
+    )
+    parser.add_argument(
+        "--data-dir",
+        type=Path,
+        default=default_data_dir(),
+        metavar="PATH",
+        help="folder for what the device writes while it runs, such as the activity log",
     )
     parser.add_argument(
         "--log-level",
@@ -233,6 +242,7 @@ def _cmd_serve(args: argparse.Namespace) -> None:
         frame_source=frame_source,
         settings=SettingsStore(args.config),
         recordings_dir=args.recordings_dir,
+        activity=Activity(args.data_dir / "activity.jsonl"),
     )
 
     # systemd counts the service as started only now, and it starts the

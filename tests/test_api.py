@@ -9,6 +9,7 @@ import re
 import shutil
 import socket
 import struct
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ import structlog
 import leckerli.server.api as api
 from leckerli import __version__
 from leckerli import logging as log_config
+from leckerli.activity import DISPENSE
 from leckerli.lib.camera import FrameSource, Picamera2Source
 from leckerli.server.recorder import Reason
 from leckerli.settings import DESCRIPTIONS, SECTIONS, Settings
@@ -112,7 +114,7 @@ def test_the_settings_page_shows_the_version_and_waits_for_the_buttons(tmp_path:
 
 
 @pytest.mark.parametrize(
-    "path", ["/", "/settings", "/app.css", "/vendor/htmx.min.js", "/favicon.svg"]
+    "path", ["/", "/settings", "/activity", "/app.css", "/vendor/htmx.min.js", "/favicon.svg"]
 )
 def test_page_files_are_asked_for_again_on_every_load(tmp_path: Path, path: str) -> None:
     port = start_server(None, tmp_path)
@@ -254,7 +256,12 @@ def test_a_dispense_that_worked_says_nothing_to_the_page(
 
 @pytest.mark.parametrize(
     ("method", "path"),
-    [("GET", "/api/version"), ("GET", "/api/settings"), ("POST", "/api/dispense")],
+    [
+        ("GET", "/api/version"),
+        ("GET", "/api/settings"),
+        ("GET", "/api/activity"),
+        ("POST", "/api/dispense"),
+    ],
 )
 def test_api_answers_are_never_kept(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, method: str, path: str
@@ -1350,3 +1357,126 @@ def test_the_recordings_page_shows_the_share_of_the_limit_in_use(
         '<span id="recordings-summary" hx-swap-oob="true">1 video · 0/1 MB (30%)</span>'
         "<ul>".encode()
     )
+
+
+def test_a_dispense_is_logged_for_the_activity_page(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(api.motor, "rotate", lambda *args, **kwargs: None)
+    port = start_server(None, tmp_path)
+
+    request(port, "POST", "/api/dispense", headers=PAGE)
+    request(port, "POST", "/api/dispense")
+
+    # The page asked with the header of htmx, the program without.
+    log = (tmp_path / "activity.jsonl").read_text().splitlines()
+    assert [json.loads(line)["by"] for line in log] == ["page", "program"]
+    status, content_type, body = request(port, "GET", "/api/activity")
+    assert (status, content_type) == (200, "application/json")
+    answer = json.loads(body)
+    today = api.Handler.activity.today()
+    assert answer["days"][today.isoformat()] == 2
+    assert (answer["total"], answer["all_time"], answer["today"]) == (2, 2, 2)
+
+    # A dispense that fails gave no treat, so the log does not count one.
+    def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("pwm is not enabled")
+
+    monkeypatch.setattr(api.motor, "rotate", boom)
+    assert request(port, "POST", "/api/dispense")[0] == 500
+    assert json.loads(request(port, "GET", "/api/activity")[2])["today"] == 2
+
+
+def test_the_days_shown_depend_on_the_year_asked_for(tmp_path: Path) -> None:
+    port = start_server(None, tmp_path)
+    today = api.Handler.activity.today()
+    shown = {
+        query: json.loads(request(port, "GET", f"/api/activity{query}")[2])["days"]
+        for query in ("", "?year=2025", f"?year={today.year}")
+    }
+
+    def ends(days: dict[str, int]) -> tuple[str, str, int]:
+        """Give the first day, the last day and how many days are shown."""
+        keys = list(days)
+        return keys[0], keys[-1], len(keys)
+
+    # The last year, to the day: the day a year before today up to today.
+    assert ends(shown[""]) == ((today - timedelta(days=365)).isoformat(), today.isoformat(), 366)
+    # A year that is over shows every day of it; the current one ends today.
+    assert ends(shown["?year=2025"]) == ("2025-01-01", "2025-12-31", 365)
+    assert ends(shown[f"?year={today.year}"]) == (
+        f"{today.year}-01-01",
+        today.isoformat(),
+        today.timetuple().tm_yday,
+    )
+
+    # Without an event there is no year to choose from.
+    status, _, body = request(port, "GET", "/api/activity", headers=PAGE)
+    assert status == 200
+    assert body.endswith(b'<option value="" selected>Last Year</option></select>')
+
+
+def test_the_activity_page_gets_the_graph_of_a_year(tmp_path: Path) -> None:
+    port = start_server(None, tmp_path)
+    api.Handler.activity.record(DISPENSE, at=datetime(2025, 6, 1, 12, tzinfo=UTC))
+    year = api.Handler.activity.today().year
+
+    status, content_type, body = request(port, "GET", "/api/activity?year=2025", headers=PAGE)
+
+    assert (status, content_type.startswith("text/html")) == (200, True)
+    assert body.startswith(b'<p id="activity-summary">1 treat in 2025</p>')
+    # One square per day, the newest week first. A square says its day, how
+    # many treats and its colour (by `data-level`), and its day of the week
+    # (`data-weekday`, 1 is Monday), which the stylesheet pins it by. It
+    # names itself for a screen reader, and says what it holds in a box when
+    # it is pointed at (data-tip), as GitHub does, with the ending of the day.
+    # The day that names a month carries data-month.
+    assert body.count(b'role="gridcell"') == 365
+    assert body.count(b'role="row"') == 53
+    assert (
+        b'<div role="gridcell" data-date="2025-12-31" data-level="0" data-weekday="3"'
+        b' tabindex="0" data-tip="No treats on December 31st"'
+        b' aria-label="No treats on Wednesday, 31 December 2025"></div>' in body
+    )
+    assert (
+        b'data-date="2025-06-01" data-level="1" data-weekday="7" tabindex="-1"'
+        b' data-tip="1 treat on June 1st" aria-label="1 treat on Sunday, 1 June 2025"' in body
+    )
+    for day, ending in (
+        (2, "nd"),
+        (3, "rd"),
+        (4, "th"),
+        (21, "st"),
+        (22, "nd"),
+        (23, "rd"),
+        (31, "st"),
+    ):
+        assert f'data-tip="No treats on January {day}{ending}"'.encode() in body
+    # A month is named at a day whose week mostly belongs to it: June 2025
+    # starts on a Sunday, so it is named at the Monday after; January is named
+    # at its first day, the first day shown.
+    assert b'data-date="2025-06-02" data-level="0" data-weekday="1" data-month="2025-06"' in body
+    assert (
+        b'data-date="2025-01-01" data-level="0" data-weekday="3" data-month="2025-01"'
+        b' tabindex="-1"' in body
+    )
+    # The newest square is the one stop of the Tab key.
+    assert body.count(b'tabindex="0"') == 1
+    # The last year and every year of the log, the one shown chosen.
+    assert body.endswith(
+        (
+            '<select id="activity-year" name="year" aria-label="Year" hx-swap-oob="true"'
+            ' hx-get="/api/activity" hx-trigger="change" hx-include="this" hx-target="#activity">'
+            '<option value="">Last Year</option>'
+            f'<option value="{year}">{year}</option>'
+            '<option value="2025" selected>2025</option></select>'
+        ).encode()
+    )
+
+    # A year that is no number of four digits is refused, with the reason.
+    status, _, body = request(port, "GET", "/api/activity?year=abcd")
+    assert status == 400
+    assert json.loads(body) == {
+        "error": "invalid year",
+        "detail": "year must be a number of four digits, not 'abcd'",
+    }

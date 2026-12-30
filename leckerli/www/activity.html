@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <title>Activity · Leckerli</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="/app.css">
+    <script src="/vendor/htmx.min.js" defer></script>
+</head>
+
+<body class="mx-auto flex min-h-dvh w-full max-w-192 flex-col bg-white p-4 text-gray-900">
+    <nav class="flex flex-wrap items-center gap-x-3 gap-y-1 pb-4">
+        <a href="/" aria-label="Back to the camera" title="Back to the camera"
+           class="rounded-full p-2 text-gray-500 hover:bg-gray-100">
+            <svg xmlns="http://www.w3.org/2000/svg" class="size-6" aria-hidden="true">
+                <use href="/icons.svg#back"/>
+            </svg>
+        </a>
+        <h1 class="text-2xl font-bold">Activity</h1>
+        <!-- The server fills the years in: the last year, then every year of the
+             log. Until then there is nothing to choose. -->
+        <select id="activity-year" aria-label="Year" hidden></select>
+    </nav>
+
+    <!-- The server sends the graph, the line above it that sums the period
+         up, and the colours. -->
+    <div id="activity" hx-get="/api/activity" hx-trigger="load"></div>
+    <!-- What a square says when it is pointed at (see the script below). -->
+    <div id="activity-tip" popover="manual" aria-hidden="true"></div>
+
+    <script>
+        const graph = () => document.getElementById('activity-graph');
+
+        // The server sends the graph oldest week first. On a wide screen the
+        // stylesheet makes the weeks columns from left to right, with the
+        // days of a week one above the other; on a phone it makes the weeks
+        // rows from the top, with the days side by side. So two days of one
+        // week that share a height tell that the graph is turned.
+        function columns() {
+            for (const row of graph().children) {
+                if (row.children.length > 1) {
+                    return row.children[0].offsetTop !== row.children[1].offsetTop;
+                }
+            }
+            return true;
+        }
+
+        // The month names stand at the day that names their month (see
+        // activity_html in leckerli/server/html.py): above the graph on a wide
+        // screen, at the left of it on a phone.
+        function placeMonths() {
+            if (!graph()) {
+                return;
+            }
+            const above = columns();
+            for (const name of document.querySelectorAll('#activity-months span')) {
+                const day = graph().querySelector(`[data-month="${name.dataset.month}"]`);
+                if (!day) {
+                    continue;
+                }
+                name.style.left = above ? day.offsetLeft + 'px' : '';
+                name.style.top = above ? '' : day.offsetTop + 'px';
+            }
+        }
+        window.addEventListener('resize', placeMonths);
+
+        // A square says what it holds when it is pointed at, tapped or reached
+        // with the keyboard. The server sends the text (data-tip); the page
+        // shows it in a box above the square, below it near the top of the
+        // screen, and always inside the screen.
+        const SQUARE = '#activity-graph [role="gridcell"]';
+        const tip = () => document.getElementById('activity-tip');
+        function showTip(square) {
+            const box = tip();
+            if (!box) {
+                return;
+            }
+            if (!square) {
+                if (box.matches(':popover-open')) {
+                    box.hidePopover();
+                }
+                return;
+            }
+            box.textContent = square.dataset.tip;
+            if (!box.matches(':popover-open')) {
+                box.showPopover();
+            }
+            const day = square.getBoundingClientRect();
+            const size = box.getBoundingClientRect();
+            box.style.left = Math.max(
+                8,
+                Math.min(day.left + day.width / 2 - size.width / 2, window.innerWidth - size.width - 8)
+            ) + 'px';
+            const above = day.top - size.height - 6;
+            box.style.top = (above >= 0 ? above : day.bottom + 6) + 'px';
+        }
+        document.addEventListener('pointerover', (event) => {
+            const square = event.target.closest(SQUARE);
+            if (square) {
+                showTip(square);
+            }
+        });
+        // The box goes when the pointer leaves the graph (a finger leaves it
+        // with every tap, so that does not count), when a tap lands outside
+        // the graph, when the keyboard focus leaves a square, or when the
+        // page is scrolled.
+        document.addEventListener('pointerleave', (event) => {
+            if (event.target.id === 'activity-graph' && event.pointerType !== 'touch') {
+                showTip(null);
+            }
+        }, true);
+        document.addEventListener('pointerdown', (event) => {
+            if (!event.target.closest('#activity-graph')) {
+                showTip(null);
+            }
+        });
+        document.addEventListener('focusin', (event) => {
+            const square = event.target.closest(SQUARE);
+            if (square) {
+                showTip(square);
+            }
+        });
+        document.addEventListener('focusout', (event) => {
+            if (event.target.matches(SQUARE)) {
+                showTip(null);
+            }
+        });
+        window.addEventListener('scroll', () => showTip(null), { passive: true });
+
+        // One square is a stop for the Tab key; the arrow keys move to the
+        // square that lies in that direction on the screen. A day outside the
+        // graph keeps the focus where it is.
+        document.addEventListener('keydown', (event) => {
+            const from = event.target;
+            if (!from.matches || !from.matches('#activity-graph [role="gridcell"]')) {
+                return;
+            }
+            // On a phone a week is a row: up and down move a week, and left
+            // and right a day.
+            const sideBySide = columns();
+            const days = {
+                ArrowLeft: sideBySide ? -7 : -1,
+                ArrowRight: sideBySide ? 7 : 1,
+                ArrowUp: sideBySide ? -1 : -7,
+                ArrowDown: sideBySide ? 1 : 7,
+            }[event.key];
+            if (days === undefined) {
+                return;
+            }
+            event.preventDefault();
+            const date = new Date(from.dataset.date + 'T00:00Z');
+            date.setUTCDate(date.getUTCDate() + days);
+            const to = from.parentElement.parentElement.querySelector(
+                `[data-date="${date.toISOString().slice(0, 10)}"]`
+            );
+            if (to) {
+                from.tabIndex = -1;
+                to.tabIndex = 0;
+                to.focus();
+            }
+        });
+
+        // The year chosen is kept in the address, so that a reload or a
+        // bookmark shows it again. A year in the address is asked for at once.
+        document.addEventListener('htmx:configRequest', (event) => {
+            if (event.detail.elt.id === 'activity') {
+                const year = new URLSearchParams(location.search).get('year');
+                if (year) {
+                    event.detail.parameters.year = year;
+                }
+            }
+        });
+        document.body.addEventListener('htmx:afterSwap', (event) => {
+            if (event.detail.target.id !== 'activity') {
+                return;
+            }
+            showTip(null);
+            const year = document.getElementById('activity-year').value;
+            history.replaceState(null, '', year ? `?year=${year}` : location.pathname);
+            placeMonths();
+        });
+    </script>
+</body>
+
+</html>

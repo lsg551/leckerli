@@ -19,11 +19,13 @@ from urllib.parse import parse_qs, urlparse
 import structlog
 
 from .. import __version__
+from ..activity import DISPENSE, Activity, shown_days
 from ..lib import motor
 from ..lib.camera import FrameSource, Picamera2Source, StdinMjpegSource
 from ..settings import Settings, SettingsStore
 from .html import (
     REASON_TEXT,
+    activity_html,
     failure_html,
     recording_html,
     recordings_html,
@@ -55,6 +57,8 @@ class Handler(SimpleHTTPRequestHandler):
     # The recorder and the settings of the device; `create_server` set them.
     recorder: Recorder
     settings: SettingsStore
+    # The log of what happened on the device, which `/api/activity` shows.
+    activity: Activity
     # Ends a connection that stops taking data for this long. Without it a
     # viewer that stops reading (a phone leaving the Wi-Fi) keeps its thread
     # and its subscription alive, so the camera would never switch off.
@@ -295,6 +299,10 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
         log.info("dispensed a treat")
+        # The event goes into the activity log, which says who asked for the
+        # treat: the page, or a program that sends no header of htmx. A log
+        # that cannot be written never fails the dispense (`Activity.record`).
+        self.activity.record(DISPENSE, by="page" if self._wants_html() else "program")
         # A recording that runs updates the label and the button on the page,
         # out of band; otherwise the answer is empty, which clears the message
         # of an earlier failure.
@@ -599,6 +607,54 @@ class Handler(SimpleHTTPRequestHandler):
             status=400,
         )
 
+    def _activity(self) -> None:
+        """Answer the activity of the device: the graph for the page, the days for a program.
+
+        A program gets how many treats were dispensed on every day shown
+        (`days`, zeros included, which also says which days are shown), how
+        many in total on them and overall, and how many today. The page gets
+        the graph; see `html.activity_html`.
+        """
+        activity = self.activity
+        try:
+            year = self._year()
+        except ValueError as error:
+            self._answer(
+                html.escape(str(error)), {"error": "invalid year", "detail": str(error)}, status=400
+            )
+            return
+        today = activity.today()
+        events = activity.counts(DISPENSE)
+        days = {day: events.get(day, 0) for day in shown_days(year, today)}
+        self._answer(
+            activity_html(days, today=today, year=year, first=min(events) if events else None),
+            {
+                "total": sum(days.values()),
+                "all_time": sum(events.values()),
+                "today": events.get(today, 0),
+                "days": {day.isoformat(): count for day, count in days.items()},
+            },
+        )
+
+    def _year(self) -> int | None:
+        """Give the calendar year the query string names, or None for the last year.
+
+        Returns:
+            The year, or None when the query string names none.
+
+        Raises:
+            ValueError: If the query string names a year that is no number of
+                four digits.
+        """
+        # A request may name `year` more than once; the first one counts.
+        values = parse_qs(urlparse(self.path).query, keep_blank_values=True).get("year", [""])
+        year = values[0]
+        if not year:
+            return None
+        if not re.fullmatch(r"[0-9]{4}", year):
+            raise ValueError(f"year must be a number of four digits, not {year!r}")
+        return int(year)
+
     def _version(self) -> None:
         """Answer the version of the installed package: text for the page, JSON otherwise."""
         self._answer(html.escape(__version__), {"version": __version__})
@@ -607,6 +663,7 @@ class Handler(SimpleHTTPRequestHandler):
     _pages: ClassVar[dict[str, str]] = {
         "/settings": "/settings.html",
         "/recordings": "/recordings.html",
+        "/activity": "/activity.html",
     }
 
     # (HTTP method, path) -> the method that handles it. A new endpoint is a
@@ -614,6 +671,7 @@ class Handler(SimpleHTTPRequestHandler):
     _routes: ClassVar[dict[tuple[str, str], Callable[[Handler], None]]] = {
         ("GET", "/video"): _stream_video,
         ("GET", "/api/version"): _version,
+        ("GET", "/api/activity"): _activity,
         ("GET", "/api/recording"): _recording_state,
         ("POST", "/api/recording"): _start_recording,
         ("DELETE", "/api/recording"): _stop_recording,
@@ -637,6 +695,7 @@ def create_server(
     www_dir: Path,
     frame_source: FrameSource | None = None,
     recordings_dir: Path,
+    activity: Activity,
 ) -> HTTPServer:
     """Create the HTTP server, wired up with its settings and frame source.
 
@@ -651,6 +710,8 @@ def create_server(
             503.
         recordings_dir: Folder of the recordings, of dispenses and of the
             recordings started by hand. It is made when it does not exist.
+        activity: The log of what happened on the device. Every dispense is
+            written to it, and `/api/activity` shows it.
 
     Returns:
         The server, not yet serving.
@@ -668,6 +729,7 @@ def create_server(
         else None
     )
     Handler.recorder = recorder = Recorder(frame_source, publisher, recordings_dir)
+    Handler.activity = activity
 
     def apply(current: Settings) -> None:
         # A saved setting takes effect without a restart: how long the camera

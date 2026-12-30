@@ -1,0 +1,29 @@
+/* What more than one page shows: built into app.css by `just css`. */
+
+/* After a failed dispense the server puts <details>, <summary> and <pre> into
+   #message; after settings could not be stored, into #settings-message. They
+   carry no classes, so their look is set here. The box is at most a quarter
+   of the screen high (and never more than 10rem), which keeps the log small
+   on a small screen. On a screen about 320 pixels high, the button still
+   moves down a little when the log is open. */
+#message summary,
+#settings-message summary {
+    margin-top: 0.25rem;
+    cursor: pointer;
+    font-size: 0.875rem;
+    color: var(--color-gray-500);
+}
+
+#message pre,
+#settings-message pre {
+    margin-top: 0.25rem;
+    max-height: min(10rem, 25dvh);
+    overflow: auto;
+    padding: 0.5rem;
+    border-radius: var(--radius-lg);
+    background: var(--color-gray-100);
+    font-size: 0.75rem;
+    text-align: left;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}

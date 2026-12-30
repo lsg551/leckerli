@@ -155,17 +155,31 @@ def default_config_path() -> Path:
     return Path(config_home) / "leckerli" / "config.json"
 
 
+def default_data_dir() -> Path:
+    """Tell where the device keeps what it writes while it runs.
+
+    This is where the activity log is (`activity.jsonl`, see `activity.py`)
+    and where the recordings are kept by default. The folder follows the XDG
+    Base Directory specification: `$XDG_DATA_HOME` when it is an absolute
+    path, otherwise `~/.local/share`.
+
+    Returns:
+        The data folder of the device.
+    """
+    data_home = _xdg_home("XDG_DATA_HOME", os.path.join(Path.home(), ".local", "share"))
+    return Path(data_home) / "leckerli"
+
+
 def default_recordings_dir() -> Path:
     """Tell where the recordings are kept when no folder is given.
 
-    The folder follows the XDG Base Directory specification: `$XDG_DATA_HOME`
-    when it is an absolute path, otherwise `~/.local/share`.
+    The folder is `recordings` in the data folder of the device; see
+    `default_data_dir`.
 
     Returns:
         The folder of the recordings.
     """
-    data_home = _xdg_home("XDG_DATA_HOME", os.path.join(Path.home(), ".local", "share"))
-    return Path(data_home) / "leckerli" / "recordings"
+    return default_data_dir() / "recordings"
 
 
 # The storage limit of a new device: this share of the disk of the home folder,

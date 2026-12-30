@@ -6,9 +6,11 @@ import http.server
 import threading
 import time
 from collections.abc import Callable, Generator
+from datetime import UTC
 from pathlib import Path
 from typing import Any, override
 
+from leckerli.activity import Activity
 from leckerli.lib.camera import FrameSource
 from leckerli.server.api import create_server
 from leckerli.settings import SettingsStore
@@ -23,12 +25,13 @@ def start_server(
     settings: str = '{"camera_idle_timeout": 0.2}',
     *,
     www_dir: Path = WWW_DIR,
+    activity: Activity | None = None,
 ) -> int:
     """Start a server on an ephemeral loopback port.
 
     The server is stopped when the test ends (`tests/conftest.py`). Its
-    settings are stored under `tmp_path`, so that no test touches the settings
-    of the developer.
+    settings and its activity log are stored under `tmp_path`, so that no
+    test touches the data of the developer.
 
     Args:
         source: The frame source to stream, or None to leave `/video` unavailable.
@@ -37,6 +40,9 @@ def start_server(
             A camera nobody watches switches off quickly, so no test waits
             for it.
         www_dir: The folder with the files of the pages.
+        activity: The activity log of the server. By default an empty one in
+            `tmp_path`, whose days are counted in UTC whatever the time zone
+            of the computer that runs the tests.
 
     Returns:
         The port the server listens on.
@@ -52,6 +58,9 @@ def start_server(
         www_dir=www_dir,
         frame_source=source,
         recordings_dir=tmp_path / "recordings",
+        activity=activity
+        if activity is not None
+        else Activity(tmp_path / "activity.jsonl", tz=UTC),
     )
     # The server looks for a stop request every 10 ms instead of twice a
     # second, so that stopping it costs a test no half second.

@@ -29,10 +29,13 @@ LINK_PATH = Path("/usr/local/bin/leckerli")
 # setting is saved. Removing the service leaves the file: it holds the settings
 # of the user.
 CONFIG_PATH = Path("/etc/leckerli/config.json")
-# Where the service keeps its recordings. On the command line they go to the
-# XDG data folder of the user, but the service runs as root, whose folder under
-# /root the user of the Pi cannot read. The server makes the folder.
-RECORDINGS_DIR = Path("/var/lib/leckerli/recordings")
+# Where the service keeps what the device writes while it runs, such as the
+# activity log (leckerli/activity.py). On the command line that goes to the
+# XDG data folder of the user, but the service runs as root, whose folder
+# under /root the user of the Pi cannot read. The server makes the folder.
+DATA_DIR = Path("/var/lib/leckerli")
+# Where the service keeps its recordings, in that folder.
+RECORDINGS_DIR = DATA_DIR / "recordings"
 # The folder that makes journald keep the journal on the card instead of in
 # RAM. Debian leaves it out, and the installer makes it (`_keep_journal`).
 # Removing the service leaves it alone, and the journal with it.
@@ -42,6 +45,8 @@ SERVICE_ARGS = (
     "--camera",
     "--config",
     str(CONFIG_PATH),
+    "--data-dir",
+    str(DATA_DIR),
     "--recordings-dir",
     str(RECORDINGS_DIR),
 )
@@ -198,9 +203,9 @@ def install() -> None:
 def uninstall() -> None:
     """Remove the unit, the login banner and the link on the PATH.
 
-    The config file and the recordings stay: they belong to the user. So does
-    the journal on the card: removing the service must not erase the log of
-    the system. Idempotent.
+    The config file, the data folder with the activity log and the recordings
+    stay: they belong to the user. So does the journal on the card: removing
+    the service must not erase the log of the system. Idempotent.
 
     Raises:
         RuntimeError: If not run as root, or if `systemctl daemon-reload` fails.

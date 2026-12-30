@@ -89,7 +89,7 @@ def test_render_unit_points_at_this_install(monkeypatch: pytest.MonkeyPatch) -> 
     # The recordings of the service do not go to the data folder of root.
     assert (
         "ExecStart=/opt/leckerli/bin/leckerli serve --camera --config /etc/leckerli/config.json"
-        " --recordings-dir /var/lib/leckerli/recordings" in unit
+        " --data-dir /var/lib/leckerli --recordings-dir /var/lib/leckerli/recordings" in unit
     )
     # No placeholder is left.
     assert "{" not in unit
