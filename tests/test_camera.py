@@ -8,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import structlog
 
 from leckerli.lib import camera
 from leckerli.lib.camera import Picamera2Source, StdinMjpegSource
@@ -56,19 +57,22 @@ def test_picamera2_source_sets_the_camera_up_for_video_and_releases_it() -> None
     source = source_for(camera, jpeg_quality=80)
     assert source.can_record
 
-    frames = source.frames()
-    assert next(frames) == b"JPEG"
-    assert camera.started
-    assert camera.options["quality"] == 80
-    # The encoder of a recording needs the pictures as YUV420; the live stream
-    # takes its JPEG frames from the same pictures.
-    assert camera.configurations == [{"main": {"size": (1296, 972), "format": "YUV420"}}]
+    with structlog.testing.capture_logs() as logs:
+        frames = source.frames()
+        assert next(frames) == b"JPEG"
+        assert camera.started
+        assert camera.options["quality"] == 80
+        # The encoder of a recording needs the pictures as YUV420; the live stream
+        # takes its JPEG frames from the same pictures.
+        assert camera.configurations == [{"main": {"size": (1296, 972), "format": "YUV420"}}]
 
-    frames.close()
+        frames.close()
 
     assert not camera.started
     assert camera.closed
     assert "quality" not in camera.options
+    # The log says that the camera ran, and that it was closed afterwards.
+    assert [entry["event"] for entry in logs] == ["camera started", "camera stopped"]
 
 
 def test_picamera2_source_restores_previous_quality() -> None:
@@ -86,10 +90,15 @@ def test_picamera2_source_releases_camera_when_start_fails() -> None:
     camera = FakeCamera(fail_on_start=True)
     frames = source_for(camera).frames()
 
-    with pytest.raises(RuntimeError, match="camera unavailable"):
+    with (
+        structlog.testing.capture_logs() as logs,
+        pytest.raises(RuntimeError, match="camera unavailable"),
+    ):
         next(frames)
 
     assert camera.closed
+    # A camera that never started is not said to have stopped.
+    assert [entry["event"] for entry in logs] == []
 
 
 def test_a_recording_runs_the_encoder_of_the_running_camera() -> None:

@@ -6,6 +6,7 @@ import dataclasses
 import html
 import json
 import re
+import time
 from collections.abc import Callable, Iterator, Mapping
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
@@ -222,15 +223,34 @@ class Handler(SimpleHTTPRequestHandler):
             self.end_headers()
 
             log.info("video client connected", client=self._client())
+            # What the viewer got, for the log when the connection ends.
+            written = 0
+            started = time.monotonic()
             try:
                 for frame in chain((first,), iterator):
                     self.wfile.write(_FRAME_PREFIX + frame + _FRAME_SUFFIX)
+                    written += 1
             except StreamError as error:
-                log.warning("video stream ended", error=str(error))
+                log.warning(
+                    "video stream ended",
+                    error=str(error),
+                    frames=written,
+                    seconds=round(time.monotonic() - started, 1),
+                )
             except (BrokenPipeError, ConnectionResetError, TimeoutError):
-                log.info("video client disconnected", client=self._client())
+                log.info(
+                    "video client disconnected",
+                    client=self._client(),
+                    frames=written,
+                    seconds=round(time.monotonic() - started, 1),
+                )
             else:
-                log.info("video client disconnected", client=self._client())
+                log.info(
+                    "video client disconnected",
+                    client=self._client(),
+                    frames=written,
+                    seconds=round(time.monotonic() - started, 1),
+                )
 
     def _dispense(self) -> None:
         """Dispense a treat; a program gets JSON, the page only what a recording updates on it.

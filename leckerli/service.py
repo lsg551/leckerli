@@ -127,13 +127,13 @@ def _link_on_path() -> None:
 
 
 def _warn_without_hardware_watchdog() -> None:
-    """Warn when systemd does not pet the hardware watchdog.
+    """Warn when the hardware watchdog of the system is off.
 
     Raspberry Pi OS turns it on by default: systemd resets the Pi when the
     kernel stops running, so a Pi that hangs starts again by itself. The check
-    changes nothing of the system. Only an answer that names the watchdog as
-    off is reported; any other answer, or none, stays silent, because a
-    normal installation must not log.
+    changes nothing of the system. A warning is logged only when systemd
+    answers that the watchdog is off. Any other answer, or none, stays
+    silent, because a normal installation must not log.
     """
     answer = _systemctl("show", "--property=RuntimeWatchdogUSec", check=False)
     setting = answer.stdout.strip().partition("=")[2]
@@ -153,8 +153,8 @@ def _keep_journal() -> None:
     the journal of this boot onto the card and writes there from now on,
     rather than only from its next start on. The rules that systemd applies
     to the folder at every boot (its owner, and who may read it without being
-    root) are applied right away as well, so that the folder is at once as a
-    boot would make it. The size of the journal is left to journald. An
+    root) are applied as well, so that the folder is right away as it is
+    after a reboot. The size of the journal is left to journald. An
     installation that finds the folder changes nothing.
     """
     if JOURNAL_DIR.exists():
@@ -164,8 +164,8 @@ def _keep_journal() -> None:
         ("journalctl", "--flush"),
         ("systemd-tmpfiles", "--create", f"--prefix={JOURNAL_DIR}"),
     ):
-        # A command that is not installed raises OSError. The system then does
-        # without what the command does, and the journal is kept all the same.
+        # A command that is not installed raises OSError. The installer then
+        # leaves out what the command would do; the journal is kept all the same.
         with contextlib.suppress(OSError):
             subprocess.run(command, capture_output=True, check=False)
 
@@ -198,7 +198,8 @@ def uninstall() -> None:
     """Remove the unit, the login banner and the link on the PATH.
 
     The config file and the recordings stay: they belong to the user. So does
-    the journal on the card: removing the service must not erase what it did.
+    the journal on the card: removing the service must not erase the log of
+    the system.
     Idempotent; must run as root.
     """
     _require_root("removing the service")

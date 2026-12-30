@@ -67,10 +67,15 @@ def test_a_recording_writes_a_video_a_preview_and_its_details(tmp_path: Path) ->
     source = FakeJpegSource()
     recorder = make(tmp_path, source)
 
-    names = record(recorder, folder)
+    with structlog.testing.capture_logs() as logs:
+        names = record(recorder, folder)
 
     (name,) = {re.sub(r"\.(mp4|jpg|json)$", "", name) for name in names}
     assert names == [f"{name}.jpg", f"{name}.json", f"{name}.mp4"]
+    # The log says when the camera began to record, and where.
+    started = next(entry for entry in logs if entry["event"] == "recording started")
+    assert started["kind"] == "dispense"
+    assert started["path"] == str(tmp_path / FOLDER / f"{name}.mp4.part")
     # The name tells the program, its version and the start in UTC.
     assert name.startswith(f"leckerli-{__version__}-")
     details = json.loads((tmp_path / FOLDER / f"{name}.json").read_text())

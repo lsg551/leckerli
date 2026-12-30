@@ -406,13 +406,19 @@ def test_stalled_video_viewer_is_released(monkeypatch: pytest.MonkeyPatch, tmp_p
     stalled.connect(("localhost", port))
     stalled.sendall(b"GET /video HTTP/1.0\r\n\r\n")
     try:
-        assert wait_until(lambda: publisher._subscribers == 1)
+        with structlog.testing.capture_logs() as logs:
+            assert wait_until(lambda: publisher._subscribers == 1)
 
-        # Nobody reads, so the server's socket buffers fill up, the write
-        # times out and the viewer is released.
-        assert wait_until(lambda: publisher._subscribers == 0, timeout=10)
+            # Nobody reads, so the server's socket buffers fill up, the write
+            # times out and the viewer is released.
+            assert wait_until(lambda: publisher._subscribers == 0, timeout=10)
     finally:
         stalled.close()
+
+    # The log says how much the viewer got, and for how long it was sent.
+    (left,) = [entry for entry in logs if entry["event"] == "video client disconnected"]
+    assert left["frames"] >= 1
+    assert left["seconds"] >= 0.2
 
 
 def test_video_returns_503_when_the_source_is_exhausted(tmp_path: Path) -> None:

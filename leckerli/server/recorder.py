@@ -422,6 +422,7 @@ class Recorder:
                 log.warning("recording ended early", error=str(error))
                 return None
             self._source.start_recording(part)
+            log.info("recording started", kind=self._kind, path=str(part))
             try:
                 self._wait(part, room, self._publisher.camera_thread)
             finally:

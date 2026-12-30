@@ -22,6 +22,10 @@ from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any, Protocol, override
 
+import structlog
+
+log = structlog.get_logger(__name__)
+
 # The pictures of the stream, and of a recording. The encoder of the Pi Zero 2 W
 # takes at most 1920x1080 at 30 frames per second.
 VIDEO_SIZE = (1296, 972)
@@ -375,6 +379,7 @@ class Picamera2Source(FrameSource):
             )
             camera.start()
             started = True
+            log.info("camera started")
 
             while True:
                 buffer = io.BytesIO()
@@ -390,3 +395,5 @@ class Picamera2Source(FrameSource):
             if started:
                 camera.stop()
             camera.close()
+            if started:
+                log.info("camera stopped")
