@@ -178,7 +178,6 @@ def test_a_request_with_a_bad_version_is_answered_with_400(tmp_path: Path) -> No
             response = stream.read()
 
     assert b"400" in response
-    # The server went on serving after that answer.
     assert request(port, "GET", "/")[0] == 200
 
 
@@ -286,7 +285,6 @@ def test_failed_dispense_shows_the_reason_and_a_folded_log(
     # The reason is the first line of the error text, escaped.
     assert body.startswith(b"Dispensing failed: &lt;pwm&gt; is not enabled<details>")
     assert b"<pwm>" not in body
-    # The folded box holds the traceback, which ends with the error.
     assert b"<summary>Show the log</summary><pre>" in body
     assert b"RuntimeError: &lt;pwm&gt; is not enabled\n</pre></details>" in body
 
@@ -382,7 +380,6 @@ def test_a_client_that_hangs_up_prints_no_traceback(
 
     # Python's server module prints a traceback for such an error by default.
     assert capsys.readouterr().err == ""
-    # The server goes on working.
     status, _, _ = request(port, "GET", "/")
     assert status == 200
 
@@ -620,16 +617,13 @@ def test_the_page_restores_the_defaults(monkeypatch: pytest.MonkeyPatch, tmp_pat
         headers={"HX-Request": "true"},
     )
 
-    # The button sends a request that carries no values.
     with structlog.testing.capture_logs() as logs:
         status, _, answer = request(port, "DELETE", "/api/settings", headers={"HX-Request": "true"})
 
     assert status == 200
     assert json.loads(path.read_text()) == dataclasses.asdict(Settings())
-    # Only the values that differed from the defaults were changed.
     saved = next(entry for entry in logs if entry["event"] == "settings saved")
     assert saved["changed"] == ["camera_idle_timeout", "dispense_duration", "jpeg_quality"]
-    # The fresh form shows the restored values, and the button is disabled again.
     assert answer.startswith(b"<p data-saved>Settings saved</p>")
     assert b'<input type="number" name="jpeg_quality" value="90"' in answer
     assert answer.endswith(
@@ -669,7 +663,6 @@ def test_another_website_may_not_change_the_device(
     # A hidden frame sends "null" as its website.
     assert request(port, "POST", "/api/dispense", headers={"Origin": "null"})[0] == 403
 
-    # Nothing was dispensed and nothing was stored.
     assert calls == []
     assert api.Handler.settings.current == Settings(camera_idle_timeout=0.2)
 
@@ -867,9 +860,7 @@ def test_the_page_switches_the_recording_of_dispenses_on_and_off(tmp_path: Path)
 def test_the_state_of_a_recording_is_the_label_and_the_button_for_the_page(tmp_path: Path) -> None:
     port = start_server(FakeJpegSource(), tmp_path)
 
-    # Nothing runs and dispenses are not recorded: an empty label, and a
-    # button that starts a recording. The dot of the label is drawn by the
-    # stylesheet.
+    # The dot of the label is drawn by the stylesheet, not sent by the server.
     status, content_type, body = request(
         port, "GET", "/api/recording", headers={"HX-Request": "true"}
     )
@@ -916,8 +907,6 @@ def test_the_state_of_a_recording_is_the_label_and_the_button_for_the_page(tmp_p
     # Five minutes, less the moment that passed since it started.
     assert 295 < state_now["remaining"] <= 300
 
-    # A dispense during it is covered by it, and the answer carries the label
-    # and the button of the recording that still runs.
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(api.motor, "rotate", lambda *args, **kwargs: None)
     try:
@@ -927,7 +916,6 @@ def test_the_state_of_a_recording_is_the_label_and_the_button_for_the_page(tmp_p
     assert body.startswith(b'<span id="recording" hx-swap-oob="true"')
     assert b'title="Stop the recording"' in body
 
-    # Stopping ends it.
     status, _, body = request(port, "DELETE", "/api/recording", headers={"HX-Request": "true"})
     assert status == 200
     assert body.startswith(b'<span id="recording" hx-swap-oob="true" data-expected>')
@@ -1038,13 +1026,10 @@ def test_a_dispense_records_a_clip(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
         body,
     )
     assert BUTTON.encode() + b' disabled title="A dispense is being recorded">' in body
-    # A program learns the same: a clip of a dispense runs, and one by hand
-    # cannot start while it does.
     state_now = state(port)
     assert (state_now["recording"], state_now["manual"]) == ("dispense", False)
     assert state_now["automatic"] is True
 
-    # Three files with one name: the video, the preview and the details.
     assert wait_until(lambda: finished(tmp_path), timeout=5)
     (clip,) = clips(tmp_path)
     identifier = clip.stem
@@ -1169,7 +1154,6 @@ def test_a_recording_is_deleted_and_answers_the_list_that_is_left(
     port = start_server(FakeJpegSource(), tmp_path, settings=json.dumps(RECORDING))
     identifier = dispense_a_clip(port, tmp_path)
 
-    # Deleting removes the video, the preview and the details, and answers the list.
     status, _, body = request(port, "DELETE", f"/api/recordings?id={identifier}", headers=PAGE)
 
     assert status == 200

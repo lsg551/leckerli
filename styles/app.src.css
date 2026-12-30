@@ -259,12 +259,11 @@ body:has(#dispense-button.htmx-request) #message {
     accent-color: var(--color-green-600);
 }
 
-/* "● recording" below the picture of the main page, in the red of the button
-   while it records. The server marks the label when a dispense will be
-   recorded, so that it shows at once while the Dispense button is busy, and
-   keeps it on the page until the recording has ended (see
-   leckerli/server/html.py). The dot is drawn here and is the only part that
-   blinks: the word, and the time the recording has run, stay to be read. */
+/* The label of a recording below the picture of the main page, which the
+   server sends (see recording_html in leckerli/server/html.py). Its dot is
+   drawn here and is the only part that blinks, so that the word and the time
+   stay to be read. The rule for [data-expected] shows the label of a dispense
+   at once, while the Dispense button is still busy. */
 #recording {
     visibility: hidden;
     color: var(--color-red-600);

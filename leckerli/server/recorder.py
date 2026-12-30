@@ -244,8 +244,7 @@ class Recorder:
         A dispense that comes while its clip runs makes the clip last longer.
         One that comes while a recording started by hand runs is already
         covered by it. While the video file of a recording is being closed,
-        nothing starts. The log says when nothing started, at debug when a
-        switch is off: that is a setting, not an event on every dispense.
+        nothing starts.
 
         Args:
             kind: The kind of recording.
@@ -518,6 +517,10 @@ class Recorder:
 
         Returns:
             True when the recording was there.
+
+        Raises:
+            OSError: If a file cannot be removed. The files removed before it
+                are gone.
         """
         if not self.path(identifier, ".json").exists():
             return False

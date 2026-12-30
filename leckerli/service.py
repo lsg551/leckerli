@@ -173,7 +173,8 @@ def _keep_journal() -> None:
 def install() -> None:
     """Set the service up: unit, login banner, link on the PATH, and start the unit.
 
-    Must run as root.
+    Raises:
+        RuntimeError: If not run as root, or if `systemctl` fails.
     """
     _require_root("installing the service")
     UNIT_PATH.write_text(_render_unit())
@@ -199,8 +200,10 @@ def uninstall() -> None:
 
     The config file and the recordings stay: they belong to the user. So does
     the journal on the card: removing the service must not erase the log of
-    the system.
-    Idempotent; must run as root.
+    the system. Idempotent.
+
+    Raises:
+        RuntimeError: If not run as root, or if `systemctl daemon-reload` fails.
     """
     _require_root("removing the service")
 
@@ -225,5 +228,8 @@ def dispatch(action: str) -> None:
 
     Args:
         action: "install" or "uninstall".
+
+    Raises:
+        KeyError: For any other word.
     """
     {"install": install, "uninstall": uninstall}[action]()

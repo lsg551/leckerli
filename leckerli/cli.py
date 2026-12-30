@@ -161,6 +161,12 @@ def _apply_env_defaults(args: argparse.Namespace, argv: list[str] | None) -> Non
 
 
 def _build_frame_source(args: argparse.Namespace) -> FrameSource | None:
+    """Give the frame source that the options ask for, or None without a camera.
+
+    Raises:
+        RuntimeError: If the camera of the Pi was asked for and picamera2 is
+            not installed.
+    """
     if not (args.camera or args.camera_stdin):
         return None
 
@@ -182,7 +188,7 @@ def _build_frame_source(args: argparse.Namespace) -> FrameSource | None:
         ) from error
 
     # The hardware encoder of the camera writes the recordings; picamera2's
-    # `PyavOutput` puts them into mp4 files. Both are looked up only when a
+    # `PyavOutput` puts them into mp4 files. Both are made only when a
     # recording starts. A recording is written to a name ending in `.mp4.part`
     # (see `Recorder`), which does not say its format: PyAV would not know what
     # to write and fail. So the format is named.
@@ -195,7 +201,7 @@ def _build_frame_source(args: argparse.Namespace) -> FrameSource | None:
     )
     # A camera that cannot be opened must not stop the server: the web page
     # and dispensing still work, and every `/video` request tries the camera
-    # again. Only log it.
+    # again.
     try:
         source.probe()
     except Exception as error:  # noqa: BLE001 - reported, not handled
@@ -245,6 +251,10 @@ def run(argv: list[str] | None = None) -> None:
 
     Args:
         argv: The command line arguments; `sys.argv` is used if it is None.
+
+    Raises:
+        RuntimeError: If an environment variable holds an invalid value, or
+            picamera2 is not installed.
     """
     args = _gather_args(argv)
 

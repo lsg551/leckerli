@@ -22,9 +22,6 @@ Run it on the Pi, while nothing else uses the camera:
     sudo systemctl start leckerli
 """
 
-# WARNING: This is a throwaway script that will be removed once the feature is
-# stabilised.
-
 from __future__ import annotations
 
 import contextlib

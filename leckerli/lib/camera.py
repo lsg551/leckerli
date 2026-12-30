@@ -26,8 +26,9 @@ import structlog
 
 log = structlog.get_logger(__name__)
 
-# The pictures of the stream, and of a recording. The encoder of the Pi Zero 2 W
-# takes at most 1920x1080 at 30 frames per second.
+# The pictures of the stream, and of a recording: the largest picture of the
+# camera scaled down, as the Pi Zero 2 W streams and encodes a smaller picture
+# faster. The encoder takes at most 1920x1080 at 30 frames per second.
 VIDEO_SIZE = (1296, 972)
 # The top rate of a recording, in bits per second. A recording of a quiet scene
 # takes less.

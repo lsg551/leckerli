@@ -36,10 +36,9 @@
                 Connecting to camera&hellip;
             </div>
         </div>
-        <!-- The server fills the label and the button in: the label shows while
-             a recording runs and asks the page to look again when the recording
-             should have ended; the button starts a recording by hand, or stops
-             it. It stays hidden until the server says that it may show. -->
+        <!-- The server fills the label and the button in (see recording_html in
+             leckerli/server/html.py). The button stays hidden until the server
+             says that it may show. -->
         <div class="flex w-full max-w-160 items-center justify-between pt-1 text-sm text-gray-500">
             <span id="recording"></span>
             <a href="/recordings" class="hover:text-gray-900">previous recordings</a>

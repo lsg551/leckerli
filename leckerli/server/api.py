@@ -81,9 +81,6 @@ class Handler(SimpleHTTPRequestHandler):
 
         The page sends its requests through htmx, which adds the `HX-Request`
         header. Other programs, such as Home Assistant, get JSON.
-
-        Returns:
-            True if the request has the header of htmx.
         """
         return "HX-Request" in self.headers
 
@@ -91,11 +88,9 @@ class Handler(SimpleHTTPRequestHandler):
     def handle(self) -> None:
         """Handle the requests on one connection.
 
-        A client that hangs up makes reading from or writing to the connection
-        fail. That is normal: a browser closes connections that it opened but
-        did not use, and a page that is closed while a dispense runs can no
-        longer take its answer. It is logged, instead of being printed as a
-        traceback by the server module.
+        A client that hangs up is logged at debug, not printed as a traceback
+        by the server module. That is normal: a browser closes connections
+        that it opened but did not use.
         """
         try:
             super().handle()
@@ -114,24 +109,22 @@ class Handler(SimpleHTTPRequestHandler):
 
     @override
     def end_headers(self) -> None:
-        # Without a caching header a browser keeps a copy for as long as it
-        # sees fit and does not ask again, so an update of the device would
-        # not reach a browser that had the page before. `no-cache` keeps the
-        # copy but asks on every load whether the file changed; the answers
-        # of the API are never kept. A request with a bad request line is
-        # answered before it has a path.
+        # Without a caching header a browser keeps its copy for as long as it
+        # sees fit, so an update of the device would not reach it. Page files
+        # get `no-cache` (the copy is kept, but the browser asks each time
+        # whether it changed); `/api/` gets `no-store`. A request with a bad
+        # request line is answered before it has a path.
         is_api = urlparse(getattr(self, "path", "")).path.startswith("/api/")
         self.send_header("Cache-Control", "no-store" if is_api else "no-cache")
         super().end_headers()
 
     def _dispatch(self, method: str) -> None:
-        """Call the method that `_routes` names for `method` and the path of the request.
+        """Call the method that `_routes` names for `method` and the path.
 
         The query string is not part of the path, so `/video?t=...` is `/video`.
-        A GET that matches no route serves a static file, or the page whose
-        address has no file name (`_pages`); any other method is answered with
-        405. A request that changes something must not come from another
-        website (see `_from_another_site`).
+        A GET that matches no row serves a static file, or a page of `_pages`;
+        any other method is answered with 405, and a change that another
+        website asks for with 403 (`_from_another_site`).
         """
         if method != "GET" and self._from_another_site():
             self._refuse(403)
@@ -175,9 +168,6 @@ class Handler(SimpleHTTPRequestHandler):
         The page of this server has the same host as the request itself.
         Another website has another host, and a hidden frame sends "null".
         Programs such as curl send no header and are allowed.
-
-        Returns:
-            True if the header names another host than the request.
         """
         origin = self.headers.get("Origin")
         if origin is None:
@@ -260,8 +250,8 @@ class Handler(SimpleHTTPRequestHandler):
         """
         settings = self.settings.current
         # The recording starts before the servo, so that the clip holds the
-        # dispense itself. It goes on after the answer; the page shows that it
-        # runs (see `_recording_html`).
+        # dispense itself. It goes on after the answer, which tells the page so
+        # (`_recording_now`).
         self.recorder.start(Kind.DISPENSE, settings.dispense_duration + settings.recording_after)
         try:
             motor.rotate(
@@ -641,6 +631,9 @@ def create_server(
 
     Returns:
         The server, not yet serving.
+
+    Raises:
+        ValueError: If `www_dir` is no folder.
     """
     if not www_dir.is_dir():
         raise ValueError("www_dir must be a directory")
@@ -654,9 +647,9 @@ def create_server(
     Handler.recorder = recorder = Recorder(frame_source, publisher, recordings_dir)
 
     def apply(current: Settings) -> None:
-        # A saved setting takes effect without a restart: the idle timeout
-        # before the next frame, the picture quality when the camera starts,
-        # and what and how long a dispense records.
+        # A saved setting takes effect without a restart: how long the camera
+        # stays on after the last viewer leaves, the picture quality when the
+        # camera starts, and what and how long a dispense records.
         if publisher is not None:
             publisher.idle_timeout = current.camera_idle_timeout
         if isinstance(frame_source, Picamera2Source):

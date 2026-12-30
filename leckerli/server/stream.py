@@ -66,26 +66,24 @@ class StreamPublisher:
     def camera_thread(self) -> threading.Thread | None:
         """The thread that runs the camera now, or None when none does.
 
-        A subscriber that takes no frames, as a recording does, does not learn
-        from its frames that the camera has stopped. It can remember the thread
-        when its recording starts and see later whether that same thread still
-        runs: the thread ends only after a failed camera has been released, so
-        a recording that then stops its encoder touches no camera being closed.
-        A failed camera that a viewer starts again is another thread.
+        A recording reads no frame, so it notices a failed camera only when the
+        thread it began with has ended. That thread ends only after the failed
+        camera was released, so the encoder is never stopped while the camera
+        is being closed. A camera that a viewer starts again runs in another
+        thread, so the recording still ends.
         """
         thread = self._thread
         return thread if thread is not None and thread.is_alive() else None
 
     @contextmanager
     def subscribe(self) -> Generator[Generator[bytes, None, None], None, None]:
-        """Yield an iterator of frames, starting the source if necessary.
+        """Yield the frames published while the caller is subscribed.
 
-        Must be used as a context manager so the subscriber count is released
-        (and the idle timer armed) as soon as the client disconnects.
+        The first subscriber starts the source; the last one to leave arms the
+        idle timer, but only when the block is left, so it must be a `with`.
 
         Returns:
-            A context manager that yields an iterator of the frames published
-            while it is active.
+            A context manager that yields an iterator of frames.
         """
         with self._cond:
             self._subscribers += 1

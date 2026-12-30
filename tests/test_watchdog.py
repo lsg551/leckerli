@@ -27,7 +27,6 @@ def linux(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
     cgroup = tmp_path / "cgroup" / "system.slice" / "leckerli.service"
     (proc / "self").mkdir(parents=True)
     cgroup.mkdir(parents=True)
-    # The line of hierarchy 2 is a zero, two colons and the path.
     # The line of hierarchy 2: its number, an empty list of controllers and
     # the path of the service.
     (proc / "self" / "cgroup").write_text(

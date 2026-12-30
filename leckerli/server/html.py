@@ -23,7 +23,6 @@ REASON_TEXT = {
     Reason.FULL: "The folder is full: delete recordings to record new ones.",
 }
 
-# What the page calls the kinds of a recording.
 KIND_TEXT = {Kind.DISPENSE: "auto", Kind.MANUAL: "manual"}
 
 # How long the label of a running recording waits before it asks the server
@@ -44,7 +43,7 @@ def setting_input(settings: Settings, name: str) -> str:
         name: The setting to show.
 
     Returns:
-        An HTML fragment for the page, with every text in it escaped.
+        An HTML fragment for the page.
     """
     if name in TOGGLES:
         ticked = " checked" if getattr(settings, name) else ""
@@ -69,9 +68,6 @@ def settings_form(settings: Settings, *, swapped: bool = False, no_camera: bool 
     (`DESCRIPTIONS`). The popover of the browser opens and closes that box, so
     the page needs no script for it.
 
-    The HTML carries no classes; the look of the form is set in
-    styles/app.src.css.
-
     Args:
         settings: The settings to show.
         swapped: True for the answer to a save or a restore. htmx then puts
@@ -81,7 +77,7 @@ def settings_form(settings: Settings, *, swapped: bool = False, no_camera: bool 
             recording settings then says so.
 
     Returns:
-        An HTML fragment for the page, with every text in it escaped.
+        An HTML fragment for the page.
     """
     groups = "".join(
         f"<fieldset><legend>{html.escape(title)}"
@@ -141,15 +137,14 @@ def failure_html(what: str, error: Exception) -> str:
     """Build the HTML that tells the page that something failed.
 
     The page shows the reason when the error has one, and offers the traceback
-    in a folded box. The log gets the full error as well. The HTML carries no
-    classes; the look of the box is set in styles/app.src.css.
+    in a folded box. The log gets the full error as well.
 
     Args:
         what: What failed, e.g. "Dispensing".
         error: The error that made it fail.
 
     Returns:
-        An HTML fragment for the page, with every text in it escaped.
+        An HTML fragment for the page.
     """
     line = f"{what} failed"
     text = str(error).strip()
@@ -176,21 +171,13 @@ def icon(name: str) -> str:
 def recording_html(recorder: Recorder, *, manual: Reason | None, expected: bool) -> str:
     """Build the label and the button of a recording for the main page.
 
-    Both go onto the page with an out-of-band swap, so that every answer about
-    a recording updates them, whichever of the two asked for it.
-
-    The label shows at once while a dispense runs when a recording of it is
-    expected (`data-expected`). The server keeps the label on the page until
-    the recording has ended: the label of a running recording asks the page
-    to ask again when the recording should have ended, but after ten seconds
-    at the most, because a recording can end earlier. It also says how long
-    the recording has run (`#recording-time`): the answer carries that many
-    seconds in `data-elapsed`, and the page counts on from there. The button
-    starts a recording by hand, or stops it. It is hidden while such
-    recordings are turned off, unless a recording by hand runs, which it
-    still stops. It is disabled while a dispense is being recorded, the camera
-    cannot record or the folder is full. The look of both is set in
-    styles/app.src.css, which also draws the dot in front of the label.
+    Both are swapped in outside the target (`hx-swap-oob`), so that every
+    answer about a recording updates them, whichever element asked for it.
+    The label of a running recording asks the page to look again after
+    `_LABEL_POLL_SECONDS` at the most, because a recording can end earlier
+    than planned, and it carries the seconds it has run (`data-elapsed`),
+    from which the page counts on. The button of a recording by hand stays
+    after its switch is turned off, so that the recording can always end.
 
     Args:
         recorder: The recorder whose state to show.
@@ -252,8 +239,7 @@ def recordings_html(
 
     The count (the number of videos against the limit) goes into the heading
     of the page, outside the list, so it is swapped in by its id. What is left
-    is a line with the note and the warning, and the boxes. The HTML carries
-    no classes; the look of the page is set in styles/app.src.css.
+    is a line with the note and the warning, and the boxes.
 
     Args:
         recordings: The recordings, the newest first.
@@ -265,7 +251,7 @@ def recordings_html(
         limit: The bytes the folder may take.
 
     Returns:
-        An HTML fragment for the page, with every text in it escaped.
+        An HTML fragment for the page.
     """
     number = len(recordings)
     percent = min(100, round(used / limit * 100))

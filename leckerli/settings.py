@@ -218,8 +218,10 @@ class Settings:
             if name not in FIELDS:
                 raise ValueError(f"unknown setting {name!r}")
             try:
-                # Through the text: a number and the text of a form both become
-                # a number this way, and anything else does not.
+                # Everything goes through `str`, so that a value that is no
+                # number (null, true, a list) fails with ValueError and is
+                # answered with 400. `float(None)` raises TypeError instead,
+                # which the server does not catch.
                 number = float(str(value))
             except ValueError as error:
                 raise ValueError(f"{name} must be a number, not {value!r}") from error

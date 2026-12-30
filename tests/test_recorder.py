@@ -136,7 +136,6 @@ def test_a_second_dispense_makes_the_clip_longer(tmp_path: Path) -> None:
 
     wait_for_the_end(recorder)
     assert time.monotonic() - started >= 0.35
-    # One clip, not two.
     assert len(recorder.recordings()) == 1
 
 
@@ -305,7 +304,6 @@ def test_nothing_is_added_to_a_clip_while_its_file_is_being_closed(tmp_path: Pat
     assert source.closing.wait(5)
     assert recorder.start(Kind.DISPENSE, 0.2) == Reason.BUSY
     wait_for_the_end(recorder)
-    # Two clips, the dispense and the recording by hand; no dispense joined late.
     assert [listed.kind for listed in recorder.recordings()] == [Kind.MANUAL, Kind.DISPENSE]
 
 
@@ -351,7 +349,6 @@ def test_the_switch_comes_before_the_camera(
     assert recorder.blocked_by(kind) == reason
     if reason is not None:
         assert recorder.start(kind, 0.1) == reason
-    # Nothing was written.
     assert files(tmp_path / FOLDER) == []
 
 
@@ -367,7 +364,6 @@ def test_a_recording_that_reaches_the_storage_limit_is_cut_short(tmp_path: Path)
 
     assert time.monotonic() - started < 3
     assert "recording cut short: the storage limit is reached" in [entry["event"] for entry in logs]
-    # The clip that fits is kept.
     assert len(recorder.recordings()) == 1
 
 
