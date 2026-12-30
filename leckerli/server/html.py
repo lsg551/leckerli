@@ -11,7 +11,15 @@ import html
 import math
 import traceback
 
-from ..settings import DESCRIPTIONS, FIELDS, SECTIONS, TOGGLES, Settings
+from ..settings import (
+    CHOICES,
+    DESCRIPTIONS,
+    FIELDS,
+    SECTIONS,
+    TOGGLES,
+    Settings,
+    video_size_for,
+)
 from .recorder import Kind, Reason, Recorder, Recording
 
 _MB = 1_000_000
@@ -36,7 +44,7 @@ def setting_input(settings: Settings, name: str) -> str:
 
     The input carries the limits that `Settings` checks, so that the browser
     can point out a wrong value too. A setting that is switched on or off gets
-    a box to tick.
+    a box to tick, and one with a fixed set of values gets a select.
 
     Args:
         settings: The settings whose value the input shows.
@@ -51,13 +59,45 @@ def setting_input(settings: Settings, name: str) -> str:
             f"<label>{html.escape(TOGGLES[name])}"
             f'<input type="checkbox" name="{name}"{ticked}></label>'
         )
+    if name == "video_width":
+        # The width is the setting; the height follows the recording
+        # resolution, so the page shows the size that goes with it.
+        label, widths = CHOICES[name]
+        current = settings.video_width
+        choices = "".join(
+            f'<option value="{width}"{" selected" if width == current else ""}>'
+            f"{width} x {video_size_for(int(width), settings.recording_resolution)[1]}"
+            f"</option>"
+            for width in widths
+        )
+        return (
+            f"<label>{html.escape(label)}"
+            f'<select name="{name}" data-default="{html.escape(current)}">'
+            f"{choices}</select></label>"
+        )
+    if name in CHOICES:
+        label, options = CHOICES[name]
+        current = getattr(settings, name)
+        choices = "".join(
+            f'<option value="{value}"{" selected" if value == current else ""}>'
+            f"{html.escape(text)}</option>"
+            for value, text in options.items()
+        )
+        return (
+            f"<label>{html.escape(label)}"
+            f'<select name="{name}" data-default="{html.escape(current)}">'
+            f"{choices}</select></label>"
+        )
     label, low, high = FIELDS[name]
     # A whole number may not take decimals; the browser stops them first.
     step = "1" if isinstance(getattr(settings, name), int) else "any"
+    # The page says which bitrate fits the resolution and frame rate; it does
+    # not change the field, because the bitrate is the owner's choice.
+    hint = '<span id="bitrate-hint"></span>' if name == "recording_bitrate" else ""
     return (
         f"<label>{html.escape(label)}"
         f'<input type="number" name="{name}" value="{getattr(settings, name):.12g}"'
-        f' min="{low:g}" max="{high:g}" step="{step}"></label>'
+        f' min="{low:g}" max="{high:g}" step="{step}"></label>{hint}'
     )
 
 

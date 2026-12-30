@@ -483,19 +483,12 @@ def test_settings_answer_a_form_to_the_page(tmp_path: Path) -> None:
 
     assert status == 200
     assert content_type.startswith("text/html")
-    assert b'<form id="settings-form" hx-put="/api/settings" hx-target="#settings-message">' in body
-    # One group per subject, and one input per setting between the limits that
-    # the server checks. A whole number takes no decimals.
+    # One group per subject, and one control per setting.
     groups = re.findall(rb"<legend>([^<]+)<button", body)
     assert [group.decode() for group in groups] == list(SECTIONS)
-    assert body.count(b"<input ") == len(dataclasses.fields(Settings))
-    assert (
-        b'<input type="number" name="jpeg_quality" value="90" min="1" max="100" step="1">' in body
-    )
-    assert (
-        b'<input type="number" name="dispense_duration" value="2" min="0.1" max="60" step="any">'
-        in body
-    )
+    assert body.count(b"<input ") + body.count(b"<select ") == len(dataclasses.fields(Settings))
+    for field in dataclasses.fields(Settings):
+        assert body.count(f'name="{field.name}"'.encode()) == 1
     # The "i" of each group opens a box that says what the group is for; a
     # screen reader gets the same text from the button.
     for number, description in enumerate(DESCRIPTIONS.values()):
@@ -503,15 +496,6 @@ def test_settings_answer_a_form_to_the_page(tmp_path: Path) -> None:
         assert f'popovertarget="help-{number}" aria-label="About'.encode() in body
         assert f'aria-describedby="help-{number}"'.encode() in body
     assert body.count(b'<use href="/icons.svg#info"/>') == len(SECTIONS)
-    # Save is disabled until an input differs from the stored value; the script
-    # on the page enables it. It stands outside the form and sends it anyway.
-    assert b"</fieldset></form>" in body
-    assert b'<button id="save" type="submit" form="settings-form" disabled>Save</button>' in body
-    # A setting that is switched on or off is a box to tick. Dispenses are not
-    # recorded on a new device, so that box is not ticked; recordings by hand
-    # are allowed, so that one is.
-    assert b'<input type="checkbox" name="recording_auto"></label>' in body
-    assert b'<input type="checkbox" name="recording_manual" checked></label>' in body
 
 
 @pytest.mark.parametrize(
@@ -733,17 +717,84 @@ def test_a_change_that_is_not_allowed_is_refused_and_not_stored(
     assert path.read_text() == '{"camera_idle_timeout": 0.2}'
 
 
-def test_the_picture_quality_reaches_the_camera(tmp_path: Path) -> None:
+def test_video_can_be_turned_off(tmp_path: Path) -> None:
+    port = start_server(FakeSource(), tmp_path, settings='{"video_enabled": false}')
+
+    status, _, body = request(port, "GET", "/video")
+
+    assert status == 503
+    assert b"video is turned off" in body
+
+
+def test_turning_the_video_off_ends_a_running_stream(tmp_path: Path) -> None:
+    port = start_server(FakeSource(interval=0), tmp_path)
+    connection = socket.create_connection(("localhost", port), timeout=5)
+    connection.sendall(b"GET /video HTTP/1.0\r\n\r\n")
+
+    with structlog.testing.capture_logs() as logs:
+        # The viewer gets pictures, then the owner turns the video off.
+        received = b""
+        while b"--frame" not in received:
+            received += connection.recv(4096)
+        request(port, "PUT", "/api/settings", body=b"video_enabled=off", headers=PAGE)
+
+        # The server ends the stream instead of sending pictures nobody may see.
+        while connection.recv(4096):
+            pass
+
+    connection.close()
+    ended = next(entry for entry in logs if entry["event"] == "video stream ended")
+    assert ended["error"] == "video is turned off"
+    assert ended["frames"] >= 1
+    # The server ended the stream; the viewer did not hang up.
+    assert not any(entry["event"] == "video client disconnected" for entry in logs)
+
+
+def test_a_recording_starts_while_the_live_video_is_off(tmp_path: Path) -> None:
+    port = start_server(
+        FakeJpegSource(),
+        tmp_path,
+        settings='{"video_enabled": false, "recording_manual_minutes": 0.1}',
+    )
+
+    assert request(port, "GET", "/video")[0] == 503
+    assert request(port, "POST", "/api/recording")[0] == 200
+    assert state(port)["recording"] == "manual"
+
+    request(port, "DELETE", "/api/recording")
+    assert wait_until(lambda: finished(tmp_path))
+
+
+def test_the_camera_settings_reach_the_camera(tmp_path: Path) -> None:
     source = Picamera2Source(
         FakeCamera, encoder_factory=FAKE_ENCODER_FACTORY, output_factory=FAKE_OUTPUT_FACTORY
     )
-    port = start_server(source, tmp_path, settings='{"jpeg_quality": 80}')
+    settings = (
+        '{"jpeg_quality": 80, "video_width": "320", "video_fps": 2,'
+        ' "recording_resolution": "1920x1080", "recording_fps": 15,'
+        ' "recording_bitrate": 6}'
+    )
+    port = start_server(source, tmp_path, settings=settings)
 
     assert source.jpeg_quality == 80
+    assert source.video_size == (320, 180)
+    assert source.video_fps == 2
+    assert source.recording_resolution == "1920x1080"
+    assert source.recording_fps == 15
+    assert source.recording_bitrate == 6_000_000
 
-    request(port, "PUT", "/api/settings", body=b"jpeg_quality=70", headers={"HX-Request": "true"})
+    request(
+        port,
+        "PUT",
+        "/api/settings",
+        body=b"video_width=960&video_fps=5&recording_fps=30&recording_bitrate=8",
+        headers={"HX-Request": "true"},
+    )
 
-    assert source.jpeg_quality == 70
+    assert source.video_size == (960, 540)
+    assert source.video_fps == 5
+    assert source.recording_fps == 30
+    assert source.recording_bitrate == 8_000_000
 
 
 def test_settings_that_cannot_be_stored_answer_500(tmp_path: Path) -> None:

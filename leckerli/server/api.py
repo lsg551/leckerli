@@ -6,6 +6,7 @@ import dataclasses
 import html
 import json
 import re
+import socket
 import time
 from collections.abc import Callable, Iterator, Mapping
 from functools import partial
@@ -19,7 +20,7 @@ import structlog
 
 from .. import __version__
 from ..lib import motor
-from ..lib.camera import FrameSource, Picamera2Source
+from ..lib.camera import FrameSource, Picamera2Source, StdinMjpegSource
 from ..settings import Settings, SettingsStore
 from .html import (
     REASON_TEXT,
@@ -38,6 +39,9 @@ SOCKET_TIMEOUT_SECONDS = 15.0
 # The settings need a few hundred bytes. Without a limit, a client could make
 # the server hold any amount in its memory, and the Pi has 512 MB.
 _MAX_BODY_BYTES = 64 * 1024
+# A viewer that reads slowly gets the newest frame, not a queue of old ones: the
+# kernel may hold only this much of the stream before a write waits.
+_VIDEO_SNDBUF = 64 * 1024
 _MB = 1_000_000
 
 _FRAME_PREFIX = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
@@ -99,6 +103,10 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _client(self) -> str:
         return f"{self.client_address[0]}:{self.client_address[1]}"
+
+    def _video_enabled(self) -> bool:
+        """Tell whether the settings allow a live picture; they may change while a stream runs."""
+        return self.settings.current.video_enabled
 
     @override
     def log_message(self, format: str, *args: object) -> None:
@@ -192,10 +200,16 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _stream_video(self) -> None:
         publisher = self.publisher
+        if not self._video_enabled():
+            self._send_json({"error": "video is turned off"}, status=503)
+            return
         if publisher is None:
             self._send_json({"error": "video stream unavailable"}, status=503)
             return
 
+        # A slow viewer must not make the kernel queue old pictures. The newest
+        # frame is the one worth showing, so the send buffer stays small.
+        self.connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, _VIDEO_SNDBUF)
         with publisher.subscribe() as frames:
             # Wait for the first frame before committing to a 200 response, so
             # that a camera that will not start is reported as 503 rather than
@@ -218,6 +232,15 @@ class Handler(SimpleHTTPRequestHandler):
             started = time.monotonic()
             try:
                 for frame in chain((first,), iterator):
+                    if not self._video_enabled():
+                        log.info(
+                            "video stream ended",
+                            error="video is turned off",
+                            frames=written,
+                            seconds=round(time.monotonic() - started, 1),
+                        )
+                        # The server ended the stream; the viewer did not hang up.
+                        return
                     self.wfile.write(_FRAME_PREFIX + frame + _FRAME_SUFFIX)
                     written += 1
             except StreamError as error:
@@ -652,8 +675,14 @@ def create_server(
         # camera starts, and what and how long a dispense records.
         if publisher is not None:
             publisher.idle_timeout = current.camera_idle_timeout
+        if isinstance(frame_source, (Picamera2Source, StdinMjpegSource)):
+            frame_source.recording_bitrate = int(current.recording_bitrate * 1_000_000)
         if isinstance(frame_source, Picamera2Source):
             frame_source.jpeg_quality = current.jpeg_quality
+            frame_source.video_size = current.video_size
+            frame_source.video_fps = current.video_fps
+            frame_source.recording_resolution = current.recording_resolution
+            frame_source.recording_fps = current.recording_fps
         recorder.configure(current)
 
     apply(settings.current)

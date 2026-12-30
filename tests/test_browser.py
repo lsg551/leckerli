@@ -187,6 +187,87 @@ def test_the_settings_page_saves_only_what_was_changed(
 
     assert wait_until(lambda: json.loads(config.read_text())["recording_manual"] is False)
 
+    # A select is sent only when it differs from the value the server sent.
+    resolution = page.locator('select[name="video_width"]')
+    resolution.select_option("320")
+    save.click()
+
+    assert wait_until(lambda: json.loads(config.read_text())["video_width"] == "320")
+    expect(resolution).to_have_value("320")
+    expect(save).to_be_disabled()
+
+
+def test_the_bitrate_hint_follows_the_recording_settings(page: Any) -> None:
+    page.click('a[aria-label="Settings"]')
+    hint = page.locator("#bitrate-hint")
+    resolution = page.locator('select[name="recording_resolution"]')
+    fps = page.locator('input[name="recording_fps"]')
+    live = page.locator('select[name="video_width"] option[value="640"]')
+
+    # About 0.1 bit per pixel and frame: 1296x972 at 30 fps is 4 Mbit/s.
+    expect(hint).to_contain_text("4 Mbit/s is a good value for 1296")
+    resolution.select_option("1920x1080")
+    expect(hint).to_contain_text("6 Mbit/s is a good value for 1920")
+    # The live options follow the recording resolution before anything is saved.
+    expect(live).to_have_text("640 x 360")
+
+    # The least rate the field takes is 0.5 Mbit/s; an empty frame rate says
+    # nothing.
+    fps.fill("1")
+    expect(hint).to_contain_text("0.5 Mbit/s is a good value for 1920")
+    fps.fill("")
+    expect(hint).to_have_text("")
+
+
+def test_the_main_page_follows_the_live_video_setting(origin: str) -> None:
+    def set_video(enabled: bool) -> None:
+        change = urllib.request.Request(
+            f"{origin}/api/settings",
+            data=json.dumps({"video_enabled": enabled}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="PUT",
+        )
+        urllib.request.urlopen(change).close()
+
+    with playwright.sync_playwright() as tools:
+        try:
+            browser = tools.firefox.launch()
+        except playwright.Error as error:
+            pytest.skip(f"no browser for Playwright: {error}")
+        page = browser.new_page()
+        try:
+            # This page really shows the stream; the other tests refuse it.
+            set_video(False)
+            page.goto(origin)
+            expect(page.locator("#placeholder")).to_have_text("Video is turned off")
+            assert page.locator("#stream").get_attribute("src") is None
+
+            # The page asks the settings again while it is shown, so it notices
+            # both ways without a reload.
+            set_video(True)
+            expect(page.locator("#placeholder")).to_be_hidden(timeout=10000)
+            set_video(False)
+            expect(page.locator("#placeholder")).to_have_text("Video is turned off", timeout=10000)
+            assert page.locator("#stream").get_attribute("src") is None
+        finally:
+            browser.close()
+
+
+def test_the_preview_box_follows_the_shape_of_the_recording(page: Any, origin: str) -> None:
+    preview = page.locator("#preview")
+    expect(preview).to_have_css("aspect-ratio", "1296 / 972")
+
+    change = urllib.request.Request(
+        f"{origin}/api/settings",
+        data=b'{"recording_resolution": "1920x1080"}',
+        headers={"Content-Type": "application/json"},
+        method="PUT",
+    )
+    urllib.request.urlopen(change).close()
+    page.reload()
+
+    expect(preview).to_have_css("aspect-ratio", "1920 / 1080")
+
 
 def test_the_i_of_a_group_opens_what_the_group_is_for(page: Any) -> None:
     page.click('a[aria-label="Settings"]')

@@ -10,6 +10,7 @@ import pytest
 import structlog
 
 from leckerli.settings import (
+    CHOICES,
     DESCRIPTIONS,
     FIELDS,
     SECTIONS,
@@ -28,7 +29,7 @@ def entry_error(logs: Sequence[Mapping[str, Any]]) -> str:
 def test_the_groups_hold_every_setting_once() -> None:
     grouped = [name for names in SECTIONS.values() for name in names]
 
-    assert sorted(grouped) == sorted([*FIELDS, *TOGGLES])
+    assert sorted(grouped) == sorted([*FIELDS, *TOGGLES, *CHOICES])
 
 
 def test_every_group_says_what_it_is_for() -> None:
@@ -85,9 +86,17 @@ def test_an_unknown_name_in_the_file_is_skipped(tmp_path: Path) -> None:
 
 def test_a_switched_on_setting_is_read_from_the_file(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
-    path.write_text('{"recording_auto": true, "recording_manual": false}')
+    path.write_text(
+        '{"recording_auto": true, "recording_manual": false,'
+        ' "video_width": "320", "recording_resolution": "1920x1080"}'
+    )
 
-    assert SettingsStore(path).current == Settings(recording_auto=True, recording_manual=False)
+    assert SettingsStore(path).current == Settings(
+        recording_auto=True,
+        recording_manual=False,
+        video_width="320",
+        recording_resolution="1920x1080",
+    )
 
 
 def test_the_log_names_the_changes_and_a_new_file(tmp_path: Path) -> None:
@@ -140,14 +149,18 @@ def test_an_unknown_setting_is_rejected() -> None:
         ("dispense_duration", 0),
         ("dispense_speed", 1.5),
         ("camera_idle_timeout", -1),
+        ("video_width", "800"),
+        ("video_fps", 0),
         ("jpeg_quality", 101),
+        ("recording_fps", 31),
+        ("recording_bitrate", 0),
         ("recording_manual_minutes", 0),
         ("recording_limit_mb", 0),
         ("servo_pin", 1),
         ("servo_min_pulse_ms", 3),
     ],
 )
-def test_a_value_outside_its_limits_is_rejected(name: str, value: float) -> None:
+def test_a_value_outside_its_limits_is_rejected(name: str, value: object) -> None:
     with pytest.raises(ValueError, match=name):
         Settings().replace({name: value})
 
@@ -263,7 +276,26 @@ def test_listeners_hear_every_change(tmp_path: Path) -> None:
 
 
 def test_the_limits_cover_every_setting() -> None:
-    assert set(FIELDS) | set(TOGGLES) == {field.name for field in dataclasses.fields(Settings)}
+    assert set(FIELDS) | set(TOGGLES) | set(CHOICES) == {
+        field.name for field in dataclasses.fields(Settings)
+    }
+
+
+def test_the_live_picture_keeps_the_shape_of_the_recording() -> None:
+    wide = Settings().replace({"video_width": "960", "recording_resolution": "1920x1080"})
+    tall = Settings().replace({"video_width": "1280"})
+
+    assert wide.video_size == (960, 540)
+    assert tall.video_size == (1280, 960)
+
+
+def test_the_live_stream_cannot_be_faster_than_the_camera() -> None:
+    # Equal is allowed; above the camera is not.
+    settings = Settings().replace({"video_fps": 30})
+
+    assert settings.video_fps == settings.recording_fps == 30
+    with pytest.raises(ValueError, match="video_fps must not be above recording_fps"):
+        Settings().replace({"recording_fps": 4})
 
 
 @pytest.mark.parametrize(

@@ -174,9 +174,9 @@ def test_a_recording_names_the_format_of_its_file(monkeypatch: pytest.MonkeyPatc
     assert isinstance(source, Picamera2Source)
     name = "leckerli-0.1.0-20260101-000000-000000.mp4.part"
     assert source._output_factory(Path(name)) is None
-    source._encoder_factory()
+    source._encoder_factory(4_000_000, 30)
     assert outputs == [(name, {"format": "mp4"})]
-    assert encoders == [{"bitrate": 3_000_000}]
+    assert encoders == [{"bitrate": 4_000_000, "framerate": 30}]
 
 
 def test_serve_passes_the_options_to_the_server(

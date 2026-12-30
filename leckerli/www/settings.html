@@ -39,12 +39,69 @@
 
     <script>
         // An input is changed when its value differs from the value the server
-        // sent. The browser keeps that value as the input's default.
+        // sent. The browser keeps that value as the input's default. A select
+        // has no such default, so the server names it in data-default.
         function changed(input) {
+            if (input.tagName === 'SELECT') {
+                return input.value !== input.dataset.default;
+            }
             return input.type === 'checkbox'
                 ? input.checked !== input.defaultChecked
                 : input.value !== input.defaultValue;
         }
+
+        // The page says which bitrate fits the resolution and frame rate of a
+        // recording, at about 0.1 bit per pixel and frame. The field stays the
+        // owner's choice; the hint only follows the other two. It never names a
+        // rate below the least one the field takes, and it says nothing while
+        // the frame rate is empty or outside its limits.
+        function recommendBitrate() {
+            const resolution = document.querySelector('select[name="recording_resolution"]');
+            const fps = document.querySelector('input[name="recording_fps"]');
+            const hint = document.getElementById('bitrate-hint');
+            if (!resolution || !fps || !hint) {
+                return;
+            }
+            const rate = Number(fps.value);
+            const minimum = Number(fps.min);
+            const maximum = Number(fps.max);
+            if (fps.value === '' || !Number.isFinite(rate) || rate < minimum || rate > maximum) {
+                hint.textContent = '';
+                return;
+            }
+            const [width, height] = resolution.value.split('x').map(Number);
+            const bitrate = Math.max(0.5, Math.round(width * height * rate * 0.1 / 1_000_000));
+            const size = resolution.value.replace('x', ' × ');
+            hint.textContent = `${bitrate} Mbit/s is a good value for ${size} at ${fps.value} frames per second.`;
+        }
+
+        // The height of the live picture follows the recording resolution, so
+        // the options of the live width name the size that goes with it. The
+        // server does the same for the form it sends; this keeps the labels
+        // right while the recording resolution is being changed.
+        function updateLiveSizes() {
+            const recording = document.querySelector('select[name="recording_resolution"]');
+            const live = document.querySelector('select[name="video_width"]');
+            if (!recording || !live) {
+                return;
+            }
+            const [recordingWidth, recordingHeight] = recording.value.split('x').map(Number);
+            for (const option of live.options) {
+                const width = Number(option.value);
+                const nearest = Math.floor(width * recordingHeight / recordingWidth + 0.5);
+                const height = Math.max(2, nearest - nearest % 2);
+                option.textContent = `${width} x ${height}`;
+            }
+        }
+
+        function updateDependentFields() {
+            recommendBitrate();
+            updateLiveSizes();
+        }
+
+        document.addEventListener('input', updateDependentFields);
+        document.addEventListener('htmx:afterSwap', updateDependentFields);
+        updateDependentFields();
 
         // Only changed inputs are sent, so that the page cannot overwrite a
         // value which another device changed in the meantime. The server keeps
@@ -55,7 +112,7 @@
             if (!form) {
                 return;
             }
-            for (const input of form.querySelectorAll('input')) {
+            for (const input of form.querySelectorAll('input, select')) {
                 if (!changed(input)) {
                     delete event.detail.parameters[input.name];
                 } else if (input.type === 'checkbox') {
@@ -70,7 +127,7 @@
         document.addEventListener('input', (event) => {
             const form = event.target.closest('#settings-form');
             if (form) {
-                const changedInputs = Array.from(form.querySelectorAll('input')).some(changed);
+                const changedInputs = Array.from(form.querySelectorAll('input, select')).some(changed);
                 document.getElementById('save').disabled = !changedInputs;
                 document.getElementById('settings-message').replaceChildren();
             }

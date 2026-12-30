@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, override
 
 import pytest
 import structlog
@@ -42,17 +43,18 @@ def test_stdin_source_reads_frames(monkeypatch: pytest.MonkeyPatch) -> None:
     assert list(StdinMjpegSource().frames()) == [b"\xff\xd8one\xff\xd9", b"\xff\xd8two\xff\xd9"]
 
 
-def source_for(camera: FakeCamera, jpeg_quality: int = 90) -> Picamera2Source:
+def source_for(camera: FakeCamera, jpeg_quality: int = 90, **settings: Any) -> Picamera2Source:
     """A source over `camera`, with stand-ins for picamera2's encoder and output."""
     return Picamera2Source(
         lambda: camera,
         jpeg_quality=jpeg_quality,
         encoder_factory=FAKE_ENCODER_FACTORY,
         output_factory=FAKE_OUTPUT_FACTORY,
+        **settings,
     )
 
 
-def test_picamera2_source_sets_the_camera_up_for_video_and_releases_it() -> None:
+def test_picamera2_source_sets_the_camera_up_for_two_streams_and_releases_it() -> None:
     camera = FakeCamera()
     source = source_for(camera, jpeg_quality=80)
     assert source.can_record
@@ -62,9 +64,17 @@ def test_picamera2_source_sets_the_camera_up_for_video_and_releases_it() -> None
         assert next(frames) == b"JPEG"
         assert camera.started
         assert camera.options["quality"] == 80
-        # The encoder of a recording needs the pictures as YUV420; the live stream
-        # takes its JPEG frames from the same pictures.
-        assert camera.configurations == [{"main": {"size": (1296, 972), "format": "YUV420"}}]
+        # The encoder of a recording takes `main`; the live stream takes its
+        # JPEG frames from the smaller `lores`. The camera produces pictures at
+        # the frame rate of a recording.
+        assert camera.configurations == [
+            {
+                "main": {"size": (1296, 972), "format": "YUV420"},
+                "lores": {"size": (640, 480), "format": "YUV420"},
+                "controls": {"FrameDurationLimits": (33333, 33333)},
+            }
+        ]
+        assert camera.streams == ["lores"]
 
         frames.close()
 
@@ -72,6 +82,29 @@ def test_picamera2_source_sets_the_camera_up_for_video_and_releases_it() -> None
     assert camera.closed
     # The log says that the camera ran, and that it was closed afterwards.
     assert [entry["event"] for entry in logs] == ["camera started", "camera stopped"]
+
+
+def test_the_live_stream_shows_the_configured_number_of_frames_per_second(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [0.0]
+    pauses: list[float] = []
+
+    def pause(seconds: float) -> None:
+        pauses.append(seconds)
+        clock[0] += seconds
+
+    monkeypatch.setattr(camera.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(camera.time, "sleep", pause)
+    source = source_for(FakeCamera(), video_fps=5, recording_fps=15)
+
+    frames = source.frames()
+    # The first picture comes at once; the next one waits for its time.
+    assert next(frames) == b"JPEG"
+    assert next(frames) == b"JPEG"
+    assert pauses == [pytest.approx(0.2)]
+
+    frames.close()
 
 
 def test_picamera2_source_releases_camera_when_start_fails() -> None:
@@ -93,7 +126,11 @@ def test_a_recording_runs_the_encoder_of_the_running_camera() -> None:
     camera = FakeCamera()
     outputs: list[Path] = []
     source = Picamera2Source(
-        lambda: camera, encoder_factory=FAKE_ENCODER_FACTORY, output_factory=outputs.append
+        lambda: camera,
+        recording_fps=15,
+        recording_bitrate=6_000_000,
+        encoder_factory=FAKE_ENCODER_FACTORY,
+        output_factory=outputs.append,
     )
     clip = Path("clip.mp4.part")
 
@@ -105,7 +142,8 @@ def test_a_recording_runs_the_encoder_of_the_running_camera() -> None:
     next(frames)
     source.start_recording(clip)
 
-    assert len(camera.encoders) == 1
+    # The encoder is made for the frame rate and the bitrate of the settings.
+    assert camera.encoders == [(6_000_000, 15)]
     assert outputs == [clip]
 
     source.stop_recording()
@@ -142,6 +180,38 @@ def test_probe_creates_and_closes_the_camera() -> None:
     source_for(camera).probe()
 
     assert camera.closed
+
+
+def test_probe_reports_the_camera_and_its_modes() -> None:
+    camera = FakeCamera()
+    source = source_for(camera)
+
+    with structlog.testing.capture_logs() as logs:
+        source.probe()
+
+    assert source.model == "fake camera"
+    assert source.sensor_modes == camera.sensor_modes
+    detected = next(entry for entry in logs if entry["event"] == "camera detected")
+    assert detected["model"] == "fake camera"
+    assert detected["modes"] == ["1296x972@42", "1920x1080@30"]
+
+
+def test_probe_keeps_the_camera_available_when_its_modes_cannot_be_read() -> None:
+    class BlindCamera(FakeCamera):
+        @property
+        @override
+        def sensor_modes(self) -> list[dict[str, Any]]:
+            raise RuntimeError("modes unavailable")
+
+    camera = BlindCamera()
+    source = source_for(camera)
+
+    with structlog.testing.capture_logs() as logs:
+        source.probe()
+
+    assert camera.closed
+    assert source.sensor_modes == []
+    assert [entry["event"] for entry in logs] == ["camera capabilities unavailable"]
 
 
 class FakeProcess:
@@ -199,6 +269,7 @@ def stream(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_stdin_source_records_through_ffmpeg(ffmpeg: list[FakeProcess], stream: None) -> None:
     source = StdinMjpegSource()
+    source.recording_bitrate = 8_000_000
     assert source.can_record
     clip = Path("clip.mp4.part")
 
@@ -217,14 +288,16 @@ def test_the_stdin_source_records_through_ffmpeg(ffmpeg: list[FakeProcess], stre
     assert process.stdin.closed
     assert process.waited
 
-    options = StdinMjpegSource.ENCODER_OPTIONS
+    options = source.encoder_options(source.recording_bitrate)
     assert process.args == (["/usr/bin/ffmpeg", *options, str(clip)],)
     assert process.kwargs == {"stdin": subprocess.PIPE}
     # The name of the file says no format, the frames are timed by their
     # arrival, and every frame keeps its time: the video holds the stream.
-    assert options[-2:] == ("-f", "mp4")
+    assert options[-2:] == ["-f", "mp4"]
     assert ("-use_wallclock_as_timestamps", "1") in itertools.pairwise(options)
     assert ("-fps_mode", "passthrough") in itertools.pairwise(options)
+    # The bitrate is the setting of the recording.
+    assert ("-b:v", "8000000") in itertools.pairwise(options)
 
 
 def test_the_stdin_source_cannot_record_without_ffmpeg(monkeypatch: pytest.MonkeyPatch) -> None:

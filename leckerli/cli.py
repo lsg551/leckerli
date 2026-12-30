@@ -14,7 +14,7 @@ import structlog
 from . import __version__, service, watchdog
 from . import logging as log_config
 from .lib import motor
-from .lib.camera import VIDEO_BITRATE, Camera, FrameSource, Picamera2Source, StdinMjpegSource
+from .lib.camera import Camera, FrameSource, Picamera2Source, StdinMjpegSource
 from .server.api import create_server
 from .settings import SettingsStore, default_config_path, default_recordings_dir
 
@@ -196,7 +196,7 @@ def _build_frame_source(args: argparse.Namespace) -> FrameSource | None:
     outputs: Any = importlib.import_module("picamera2.outputs")
     source = Picamera2Source(
         cast(Callable[[], Camera], picamera2.Picamera2),
-        encoder_factory=lambda: encoders.H264Encoder(bitrate=VIDEO_BITRATE),
+        encoder_factory=lambda bitrate, fps: encoders.H264Encoder(bitrate=bitrate, framerate=fps),
         output_factory=lambda path: outputs.PyavOutput(str(path), format="mp4"),
     )
     # A camera that cannot be opened must not stop the server: the web page

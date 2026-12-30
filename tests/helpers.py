@@ -80,13 +80,20 @@ class FakeCamera:
         self.closed = False
         self.fail_on_start = fail_on_start
         self.frames_captured = 0
+        self.streams: list[str] = []
         self.configurations: list[dict[str, Any]] = []
         # The encoders that were started and stopped while the camera ran.
         self.encoders: list[object] = []
         self.stopped_encoders: list[object] = []
 
-    def create_video_configuration(self, *, main: dict[str, Any]) -> dict[str, Any]:
-        return {"main": main}
+    def create_video_configuration(
+        self,
+        *,
+        main: dict[str, Any],
+        lores: dict[str, Any] | None = None,
+        controls: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        return {"main": main, "lores": lores, "controls": controls}
 
     def configure(self, config: dict[str, Any]) -> None:
         self.configurations.append(config)
@@ -102,8 +109,35 @@ class FakeCamera:
     def close(self) -> None:
         self.closed = True
 
-    def capture_file(self, file: Any, format: str) -> None:  # noqa: A002 - picamera2 API
+    @property
+    def camera_properties(self) -> dict[str, Any]:
+        return {"Model": "fake camera"}
+
+    @property
+    def sensor_modes(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "format": "SGBRG10_CSI2P",
+                "size": (1296, 972),
+                "fps": 42.0,
+                "crop_limits": (0, 0, 2592, 1944),
+            },
+            {
+                "format": "SGBRG10_CSI2P",
+                "size": (1920, 1080),
+                "fps": 30.0,
+                "crop_limits": (0, 0, 2592, 1944),
+            },
+        ]
+
+    def capture_file(
+        self,
+        file: Any,
+        format: str,  # noqa: A002 - picamera2 API
+        name: str = "main",
+    ) -> None:
         self.frames_captured += 1
+        self.streams.append(name)
         file.write(b"JPEG")
 
     def start_encoder(self, encoder: object, output: object) -> None:
@@ -113,8 +147,10 @@ class FakeCamera:
         self.stopped_encoders.append(encoder)
 
 
-# picamera2's encoder and output, left out: any object stands in.
-FAKE_ENCODER_FACTORY: Callable[[], object] = object
+# picamera2's encoder and output, left out: any object stands in. The encoder
+# stands in for the bitrate and frame rate it was made for.
+def FAKE_ENCODER_FACTORY(bitrate: int, fps: int) -> tuple[int, int]:  # noqa: N802 - stands in
+    return (bitrate, fps)
 
 
 def FAKE_OUTPUT_FACTORY(path: Path) -> object:  # noqa: N802 - it stands in for a class

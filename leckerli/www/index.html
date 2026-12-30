@@ -30,8 +30,8 @@
     </header>
 
     <main class="flex min-h-0 w-full flex-1 flex-col items-center justify-center p-4">
-        <div class="relative aspect-4/3 min-h-0 w-full max-w-160 overflow-hidden rounded-xl bg-gray-200">
-            <img id="stream" src="/video" alt="Camera stream" class="absolute inset-0 h-full w-full object-contain">
+        <div id="preview" class="relative aspect-4/3 min-h-0 w-full max-w-160 overflow-hidden rounded-xl bg-gray-200">
+            <img id="stream" alt="Camera stream" class="absolute inset-0 h-full w-full object-contain">
             <div id="placeholder" class="absolute inset-0 flex items-center justify-center text-gray-500">
                 Connecting to camera&hellip;
             </div>
@@ -67,19 +67,82 @@
     <script>
         const stream = document.getElementById('stream');
         const placeholder = document.getElementById('placeholder');
+        const preview = document.getElementById('preview');
 
         // Every attempt asks for the stream with a new address. Asked for the
         // same address again, a browser can drop the new stream while it still
         // holds the old one.
         let retryTimer = null;
         let retryDelay = 3000;
+        let videoOff = false;
+        const SETTINGS_POLL_MS = 5000;
 
-        function connect() {
+        async function readSettings() {
+            try {
+                const response = await fetch('/api/settings', {cache: 'no-store'});
+                return response.ok ? await response.json() : null;
+            } catch {
+                // The settings could not be read; the caller decides what to do.
+                return null;
+            }
+        }
+
+        // The preview box takes the shape of the recording, which is also the
+        // shape of the live picture.
+        function fitPreview(settings) {
+            const match = /^(\d+)x(\d+)$/.exec(settings.recording_resolution ?? '');
+            if (match) {
+                preview.style.aspectRatio = `${match[1]} / ${match[2]}`;
+            }
+        }
+
+        function showVideoOff() {
+            videoOff = true;
+            stream.removeAttribute('src');
+            placeholder.hidden = false;
+            placeholder.textContent = 'Video is turned off';
+        }
+
+        // The settings say whether there is a live picture at all. They are
+        // read before every attempt, and every few seconds while the page is
+        // shown, so that a page which is already open notices when the video is
+        // turned off or on again.
+        async function connect() {
             clearTimeout(retryTimer);
             retryTimer = null;
+            const settings = await readSettings();
+            if (settings) {
+                fitPreview(settings);
+            }
+            if (settings && settings.video_enabled === false) {
+                showVideoOff();
+                return;
+            }
+            videoOff = false;
             placeholder.hidden = false;
             placeholder.textContent = 'Connecting to camera…';
             stream.src = '/video?t=' + Date.now();
+        }
+
+        // A stream that the server ends is a normal end for the image: it fires
+        // load, not error, and keeps the last picture. So the settings are
+        // asked again every few seconds while the page is shown.
+        async function checkVideo() {
+            if (document.visibilityState !== 'visible') {
+                return;
+            }
+            const settings = await readSettings();
+            if (!settings) {
+                return;
+            }
+            fitPreview(settings);
+            if (settings.video_enabled === false) {
+                if (!videoOff) {
+                    showVideoOff();
+                }
+            } else if (videoOff) {
+                connect();
+            }
         }
 
         // When the image gets no picture, try again. Every further failed
@@ -87,9 +150,9 @@
         // stays unavailable is not started over and over. A hidden page waits
         // until it is shown again.
         function retry() {
-            // One failure can be reported twice: by the event and by the check
-            // below. Only the first report plans an attempt.
-            if (retryTimer !== null || document.visibilityState !== 'visible') {
+            // Only one failure plans an attempt. A video that is turned off is
+            // not a failure of the camera.
+            if (videoOff || retryTimer !== null || document.visibilityState !== 'visible') {
                 return;
             }
             placeholder.hidden = false;
@@ -108,13 +171,6 @@
 
         stream.addEventListener('error', retry);
 
-        // The server's refusal can arrive before the line above attached the
-        // listener, and the event is lost. An image that has finished without
-        // a picture has failed.
-        if (stream.complete && stream.naturalWidth === 0) {
-            retry();
-        }
-
         // The server ends a stream that nobody reads for 15 seconds, which
         // happens while the page is hidden or the phone is in another app.
         // Connect again when the page is shown.
@@ -123,6 +179,9 @@
                 connect();
             }
         });
+
+        connect();
+        setInterval(checkVideo, SETTINGS_POLL_MS);
 
         // The label of a running recording says how long it has run. The
         // server sends the seconds that had passed when it answered

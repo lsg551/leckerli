@@ -18,6 +18,7 @@ import io
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Generator
 from pathlib import Path
 from typing import Any, Protocol, override
@@ -26,13 +27,28 @@ import structlog
 
 log = structlog.get_logger(__name__)
 
-# The pictures of the stream, and of a recording: the largest picture of the
-# camera scaled down, as the Pi Zero 2 W streams and encodes a smaller picture
-# faster. The encoder takes at most 1920x1080 at 30 frames per second.
-VIDEO_SIZE = (1296, 972)
-# The top rate of a recording, in bits per second. A recording of a quiet scene
-# takes less.
-VIDEO_BITRATE = 3_000_000
+# The pictures of a recording, and of the live stream, are settings. The
+# encoder of the Pi Zero 2 W takes at most 1920x1080 at 30 frames per second.
+# The live stream is smaller: every frame is encoded in software and sent over
+# the Wi-Fi of the Pi. These are the values a new device starts with.
+VIDEO_BITRATE = 4_000_000
+VIDEO_FPS = 30
+VIDEO_LIVE_FPS = 5
+
+
+def _size(value: str) -> tuple[int, int]:
+    """Give the size that a resolution setting names, such as "640x480"."""
+    width, height = value.split("x")
+    return int(width), int(height)
+
+
+def _mode_text(mode: dict[str, Any]) -> str:
+    """Describe a sensor mode for the log."""
+    if "size" not in mode:
+        return str(mode.get("format", "unknown"))
+    width, height = mode["size"]
+    fps = mode.get("fps")
+    return f"{width}x{height}@{fps:g}" if fps is not None else f"{width}x{height}"
 
 
 class Camera(Protocol):
@@ -40,11 +56,29 @@ class Camera(Protocol):
 
     options: dict[str, Any]
 
-    def create_video_configuration(self, *, main: dict[str, Any]) -> dict[str, Any]:
+    @property
+    def camera_properties(self) -> dict[str, Any]:
+        """What the camera says about itself, such as its model."""
+
+    @property
+    def sensor_modes(self) -> list[dict[str, Any]]:
+        """The native sensor modes, with their sizes and frame rates."""
+
+    def create_video_configuration(
+        self,
+        *,
+        main: dict[str, Any],
+        lores: dict[str, Any] | None = None,
+        controls: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         """Describe how the camera delivers its pictures.
 
         Args:
-            main: The size and the pixel format of the pictures.
+            main: The size and the pixel format of the pictures of a recording.
+            lores: The size and the pixel format of the smaller pictures of the
+                live stream, or None when the camera delivers only main.
+            controls: What the camera is told while it runs, such as how long
+                a frame may take.
         """
 
     def configure(self, config: dict[str, Any]) -> None:
@@ -63,12 +97,18 @@ class Camera(Protocol):
     def close(self) -> None:
         """Release the camera device."""
 
-    def capture_file(self, file: io.BytesIO, format: str) -> None:  # noqa: A002 - picamera2 API
+    def capture_file(
+        self,
+        file: io.BytesIO,
+        format: str,  # noqa: A002 - picamera2 API
+        name: str = "main",
+    ) -> None:
         """Write a single captured frame to a buffer.
 
         Args:
             file: The buffer that receives the image.
             format: The image format, e.g. "jpeg".
+            name: The stream the picture comes from, "main" or "lores".
         """
 
     # picamera2 ships no type information, so its objects are Any here.
@@ -151,28 +191,39 @@ class StdinMjpegSource(FrameSource):
     # because a recording is written to a name ending in ".mp4.part", which
     # says no format; the encoder of the camera needs the same (see
     # `cli._build_frame_source`).
-    ENCODER_OPTIONS = (
-        "-v",
-        "error",
-        "-use_wallclock_as_timestamps",
-        "1",
-        "-f",
-        "mjpeg",
-        "-i",
-        "pipe:0",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "ultrafast",
-        "-pix_fmt",
-        "yuv420p",
-        "-b:v",
-        str(VIDEO_BITRATE),
-        "-fps_mode",
-        "passthrough",
-        "-f",
-        "mp4",
-    )
+    @staticmethod
+    def encoder_options(bitrate: int) -> list[str]:
+        """Give the arguments for FFmpeg, with the bitrate of the recording.
+
+        Args:
+            bitrate: The top rate of the recording, in bits per second.
+
+        Returns:
+            The arguments that go before the name of the video file.
+        """
+        return [
+            "-v",
+            "error",
+            "-use_wallclock_as_timestamps",
+            "1",
+            "-f",
+            "mjpeg",
+            "-i",
+            "pipe:0",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-b:v",
+            str(bitrate),
+            "-fps_mode",
+            "passthrough",
+            "-f",
+            "mp4",
+        ]
+
     # How long FFmpeg may take to finish the video file once its input ended.
     ENCODER_CLOSE_SECONDS = 10.0
 
@@ -184,6 +235,9 @@ class StdinMjpegSource(FrameSource):
         """
         self.chunk_size = chunk_size
         self._ffmpeg = shutil.which("ffmpeg")
+        # The top rate of a recording, in bits per second. The server sets it
+        # from the settings.
+        self.recording_bitrate = VIDEO_BITRATE
         # The encoder of the recording that runs. Only the thread of a
         # recording starts and stops it; the thread of the camera feeds it.
         self._encoder: subprocess.Popen[bytes] | None = None
@@ -210,7 +264,8 @@ class StdinMjpegSource(FrameSource):
         if self._ffmpeg is None:
             raise RuntimeError("ffmpeg is not installed, so nothing can be recorded")
         self._encoder = subprocess.Popen(
-            [self._ffmpeg, *self.ENCODER_OPTIONS, str(path)], stdin=subprocess.PIPE
+            [self._ffmpeg, *self.encoder_options(self.recording_bitrate), str(path)],
+            stdin=subprocess.PIPE,
         )
 
     @override
@@ -293,7 +348,12 @@ class Picamera2Source(FrameSource):
         camera_factory: Callable[[], Camera],
         *,
         jpeg_quality: int = 90,
-        encoder_factory: Callable[[], Any],
+        video_size: tuple[int, int] = (640, 480),
+        video_fps: int = VIDEO_LIVE_FPS,
+        recording_resolution: str = "1296x972",
+        recording_fps: int = VIDEO_FPS,
+        recording_bitrate: int = VIDEO_BITRATE,
+        encoder_factory: Callable[[int, int], Any],
         output_factory: Callable[[Path], Any],
     ) -> None:
         """Set up the source.
@@ -302,19 +362,33 @@ class Picamera2Source(FrameSource):
             camera_factory: Creates the camera. It is called again for every
                 start, so the device is only held while frames are consumed.
             jpeg_quality: JPEG quality applied while this source is streaming.
+            video_size: The size of the live pictures, such as (640, 480).
+            video_fps: How many live pictures per second are captured.
+            recording_resolution: The size of a recording, such as "1296x972".
+            recording_fps: How many pictures per second the camera produces.
+            recording_bitrate: The top rate of a recording, in bits per second.
             encoder_factory: Creates the encoder of a recording, e.g.
-                picamera2's `H264Encoder`. picamera2 stays out of this module,
-                so that fakes can stand in.
+                picamera2's `H264Encoder`, for a bitrate and a frame rate.
+                picamera2 stays out of this module, so that fakes can stand in.
             output_factory: Creates, for the path of a recording, where the
                 encoder writes, e.g. picamera2's `PyavOutput`.
         """
         self._camera_factory = camera_factory
         self.jpeg_quality = jpeg_quality
+        self.video_size = video_size
+        self.video_fps = video_fps
+        self.recording_resolution = recording_resolution
+        self.recording_fps = recording_fps
+        self.recording_bitrate = recording_bitrate
         self._encoder_factory = encoder_factory
         self._output_factory = output_factory
         self._camera: Camera | None = None
         # The camera and the encoder of the recording that runs.
         self._recording: tuple[Camera, Any] | None = None
+        # What the last probe learned about the camera; empty when it could
+        # not be read.
+        self.model: str | None = None
+        self.sensor_modes: list[dict[str, Any]] = []
 
     @property
     @override
@@ -323,12 +397,38 @@ class Picamera2Source(FrameSource):
         return True
 
     def probe(self) -> None:
-        """Open the camera once to check that it is available, then release it.
+        """Open the camera once to check that it is available and to read what it can do.
 
-        A camera that cannot be opened raises whatever the camera raises.
+        The model and the sensor modes of the camera are logged and kept. A
+        camera that cannot be opened raises whatever the camera raises. When
+        the model or the modes cannot be read, the camera still counts as
+        available: they are only information for the log and for later use.
         """
         camera = self._camera_factory()
-        camera.close()
+        try:
+            self._read_capabilities(camera)
+        finally:
+            camera.close()
+
+    def _read_capabilities(self, camera: Camera) -> None:
+        """Read the model and the sensor modes of an open camera.
+
+        Args:
+            camera: The open camera.
+        """
+        try:
+            model = str(camera.camera_properties.get("Model", "unknown"))
+            modes = camera.sensor_modes
+        except Exception as error:  # noqa: BLE001 - information only, never a failure
+            log.warning("camera capabilities unavailable", error=str(error))
+            return
+        self.model = model
+        self.sensor_modes = modes
+        log.info(
+            "camera detected",
+            model=model,
+            modes=[_mode_text(mode) for mode in modes],
+        )
 
     @override
     def start_recording(self, path: Path) -> None:
@@ -346,7 +446,7 @@ class Picamera2Source(FrameSource):
         camera = self._camera
         if camera is None:
             raise RuntimeError("the camera is not running, so nothing can be recorded")
-        encoder = self._encoder_factory()
+        encoder = self._encoder_factory(self.recording_bitrate, self.recording_fps)
         camera.start_encoder(encoder, self._output_factory(path))
         self._recording = (camera, encoder)
 
@@ -371,19 +471,37 @@ class Picamera2Source(FrameSource):
         self._camera = camera
 
         try:
-            # A setup for video: the encoder needs the pictures as YUV420, and
-            # the live stream takes its JPEG frames from the same pictures.
+            # Two streams: the encoder of a recording takes `main`, and the live
+            # stream takes its JPEG frames from the smaller `lores`. The camera
+            # produces pictures at the frame rate of a recording; the live
+            # stream captures fewer of them below.
+            frame_us = 1_000_000 // self.recording_fps
             camera.configure(
-                camera.create_video_configuration(main={"size": VIDEO_SIZE, "format": "YUV420"})
+                camera.create_video_configuration(
+                    main={"size": _size(self.recording_resolution), "format": "YUV420"},
+                    lores={"size": self.video_size, "format": "YUV420"},
+                    controls={"FrameDurationLimits": (frame_us, frame_us)},
+                )
             )
             camera.start()
             started = True
             log.info("camera started")
 
+            # The live stream shows fewer frames than the camera produces. A
+            # deadline keeps the rate steady without catching up after a slow
+            # frame; the first picture comes at once.
+            interval = 1 / self.video_fps
+            deadline = time.monotonic()
             while True:
                 buffer = io.BytesIO()
-                camera.capture_file(buffer, format="jpeg")
+                camera.capture_file(buffer, format="jpeg", name="lores")
                 yield buffer.getvalue()
+                deadline += interval
+                pause = deadline - time.monotonic()
+                if pause > 0:
+                    time.sleep(pause)
+                else:
+                    deadline = time.monotonic()
         finally:
             self._camera = None
 

@@ -33,9 +33,12 @@ FIELDS: dict[str, tuple[str, float, float]] = {
     "dispense_duration": ("Duration (seconds)", 0.1, 60.0),
     "dispense_speed": ("Speed (-1 to 1)", -1.0, 1.0),
     "camera_idle_timeout": ("Idle timeout (seconds)", 0.0, 3600.0),
-    "jpeg_quality": ("Quality (1 to 100)", 1.0, 100.0),
+    "video_fps": ("Frame rate (1-30)", 1.0, 30.0),
+    "jpeg_quality": ("JPEG quality (1-100)", 1.0, 100.0),
     # How long the camera keeps recording after a dispense.
     "recording_after": ("Auto-recording duration (seconds)", 0.0, 600.0),
+    "recording_fps": ("Frame rate (1-30)", 1.0, 30.0),
+    "recording_bitrate": ("Encoding bitrate (Mbit/s)", 0.5, 20.0),
     "recording_manual_minutes": ("Timeout for manual recordings (minutes)", 0.1, 60.0),
     "recording_limit_mb": ("Storage limit (MB)", 1.0, 1_000_000.0),
     "servo_pin": ("GPIO pin", 2.0, 27.0),
@@ -47,17 +50,51 @@ FIELDS: dict[str, tuple[str, float, float]] = {
 # They have no limits. `Settings.replace` takes a boolean, or the "on" or "off"
 # that a form sends.
 TOGGLES: dict[str, str] = {
+    "video_enabled": "Live video",
     "recording_auto": "Record dispenses automatically",
     "recording_manual": "Enable manual recordings",
+}
+
+# The settings with a fixed set of values: name -> (label, value -> text).
+# `Settings` checks the values against these, and the page shows a select.
+# The options of the live resolution are its widths; the page shows the height
+# that goes with the recording resolution next to each width.
+CHOICES: dict[str, tuple[str, dict[str, str]]] = {
+    "video_width": (
+        "Resolution",
+        {
+            "320": "320",
+            "640": "640",
+            "960": "960",
+            "1280": "1280",
+        },
+    ),
+    "recording_resolution": (
+        "Resolution",
+        {
+            "1280x720": "1280 x 720",
+            "1296x972": "1296 x 972",
+            "1920x1080": "1920 x 1080",
+        },
+    ),
 }
 
 # The groups of the settings on the page: title -> the settings in the group.
 SECTIONS: dict[str, tuple[str, ...]] = {
     "Dispense": ("dispense_duration", "dispense_speed"),
-    "Camera": ("camera_idle_timeout", "jpeg_quality"),
+    "Camera": (
+        "video_enabled",
+        "camera_idle_timeout",
+        "video_width",
+        "video_fps",
+        "jpeg_quality",
+    ),
     "Recording": (
         "recording_auto",
         "recording_after",
+        "recording_resolution",
+        "recording_fps",
+        "recording_bitrate",
         "recording_manual",
         "recording_manual_minutes",
         "recording_limit_mb",
@@ -68,27 +105,31 @@ SECTIONS: dict[str, tuple[str, ...]] = {
 # What the "i" next to the title of a group says about it: title -> the text.
 DESCRIPTIONS: dict[str, str] = {
     "Dispense": (
-        "What happens when you press Dispense: for how many seconds the auger turns, and"
-        " how fast it spins. A negative speed turns it the other way round."
+        'Configure what happens when you press "Dispense".\n\n'
+        "A negative speed turns the auger the other way round."
     ),
     "Camera": (
-        "The live picture on the main page. The camera only runs while somebody is watching"
-        " and switches off after this many seconds without a viewer. A higher picture"
-        " quality is sharper but needs more of your network."
+        "Video live feed on the landing page.\n\n"
+        "The camera serves MJPEG as a live video feed. It is only active while"
+        " somebody is watching or a recording runs, and turns off after the timeout.\n\n"
+        "A smaller picture, a lower frame rate and a lower JPEG quality consume less"
+        " network bandwidth. The live feed is separate from recording: reduced"
+        " live feed quality prevents lags, but recordings are still high quality."
     ),
     "Recording": (
-        "Leckerli can save a video of what the camera sees, so that you can watch later how"
-        ' the treat was taken. "Record dispenses automatically" saves every dispense plus the'
-        ' seconds after it. "Enable manual recordings" shows the round camera button next to'
-        " Dispense, which starts a video by hand; it ends when you press the button again or"
-        ' after the minutes set here. You find the videos under "previous recordings" on the'
-        " main page, and together they never take more space than the storage limit."
+        "The live feed can be recorded manually or automatically on dispense.\n\n"
+        '"Record dispenses automatically" saves every dispense plus the configured'
+        ' seconds after. "Enable manual recordings" allows to start and stop'
+        " recordings with the press of a button (up to the configured timeout).\n\n"
+        "Resolution, FPS and encoding bitrate configure quality of the recording"
+        " and are independent of the live feed."
     ),
     "Servo": (
-        "The motor that turns the auger and pushes out the treats. Change these values only"
-        " if the auger does not move correctly. The pin is the GPIO number on the Raspberry"
-        " Pi that the servo is connected to. The two pulse widths are the signals for full"
-        " speed in each direction, and they differ between servo models (see Troubleshooting"
+        "Configure the motor that turns the auger and pushes out treats. Change"
+        " these values with caution and only if the auger does not move correctly.\n\n"
+        "The pin is the GPIO number on the Raspberry Pi that the servo is"
+        " connected to. The two pulse widths are the signals for full speed in"
+        " each direction, and they differ between servo models (see Troubleshooting"
         " in the docs)."
     ),
 }
@@ -153,6 +194,27 @@ def _default_limit_mb() -> int:
     return max(_LIMIT_MIN_MB, min((share + 500) // 1_000 * 1_000, _LIMIT_MAX_MB))
 
 
+def video_size_for(width: int, recording_resolution: str) -> tuple[int, int]:
+    """Give the size of the live picture for a width and a recording resolution.
+
+    The live picture keeps the shape of the recording: its height is the width
+    scaled by the ratio of the recording resolution, rounded half up and made
+    even. The settings page calculates the same height for its options.
+
+    Args:
+        width: The width of the live picture.
+        recording_resolution: The recording resolution, such as "1296x972".
+
+    Returns:
+        The width and the height of the live picture.
+    """
+    recording_width, recording_height = (int(part) for part in recording_resolution.split("x"))
+    # Half up, not Python's default to the nearest even number, so that the
+    # settings page can calculate the same height in JavaScript.
+    height = int(width * recording_height / recording_width + 0.5)
+    return width, max(2, height - height % 2)
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class Settings:
     """The settings, with the values a new device starts with.
@@ -163,9 +225,15 @@ class Settings:
 
     dispense_duration: float = 2.0
     dispense_speed: float = 1.0
+    video_enabled: bool = True
     camera_idle_timeout: float = 15.0
+    video_width: str = "640"
+    video_fps: int = 5
     jpeg_quality: int = 90
     recording_auto: bool = False
+    recording_resolution: str = "1296x972"
+    recording_fps: int = 30
+    recording_bitrate: float = 4.0
     recording_manual: bool = True
     recording_after: float = 60.0
     recording_manual_minutes: float = 5.0
@@ -184,23 +252,39 @@ class Settings:
             value = getattr(self, name)
             if not low <= value <= high:
                 raise ValueError(f"{name} must be between {low:g} and {high:g}, not {value:g}")
+        for name, (_, options) in CHOICES.items():
+            value = getattr(self, name)
+            if not isinstance(value, str) or value not in options:
+                raise ValueError(f"{name} must be one of {', '.join(options)}, not {value!r}")
+        if self.video_fps > self.recording_fps:
+            raise ValueError("video_fps must not be above recording_fps")
         if self.servo_min_pulse_ms >= self.servo_max_pulse_ms:
             raise ValueError("servo_min_pulse_ms must be below servo_max_pulse_ms")
+
+    @property
+    def video_size(self) -> tuple[int, int]:
+        """The size of the live picture.
+
+        The width is the setting; the height follows the recording resolution, so
+        the live picture has the same shape as a recording.
+        """
+        return video_size_for(int(self.video_width), self.recording_resolution)
 
     def replace(self, changes: Mapping[str, object]) -> Settings:
         """Return the settings with `changes` applied over them.
 
         Args:
-            changes: The settings to change, by name. A value may be a number, a
-                boolean, or the text a form sends.
+            changes: The settings to change, by name. A value may be a number,
+                a boolean, one of the fixed values of a choice, or the text a
+                form sends.
 
         Returns:
             A new `Settings`.
 
         Raises:
-            ValueError: If a name is not a setting, a value is not a number or
-                "on" or "off", a whole-number setting gets a decimal or a value
-                is outside its limits.
+            ValueError: If a name is not a setting, a value is not a number,
+                "on" or "off" or one of the choices, a whole-number setting
+                gets a decimal, or a value is outside its limits.
         """
         values: dict[str, object] = {}
         types = get_type_hints(self)
@@ -214,6 +298,12 @@ class Settings:
                     values[name] = value == "on"
                 else:
                     raise ValueError(f"{name} must be on or off, not {value!r}")
+                continue
+            if name in CHOICES:
+                _, options = CHOICES[name]
+                if not isinstance(value, str) or value not in options:
+                    raise ValueError(f"{name} must be one of {', '.join(options)}, not {value!r}")
+                values[name] = value
                 continue
             if name not in FIELDS:
                 raise ValueError(f"unknown setting {name!r}")
@@ -265,7 +355,9 @@ class SettingsStore:
             # A newer version may have written a name this one does not know.
             # The other settings are kept.
             known = {
-                name: value for name, value in data.items() if name in FIELDS or name in TOGGLES
+                name: value
+                for name, value in data.items()
+                if name in FIELDS or name in TOGGLES or name in CHOICES
             }
             settings = Settings().replace(known)
         except FileNotFoundError:
