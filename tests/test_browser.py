@@ -46,9 +46,14 @@ _VALUES_OVER_A_CYCLE = """([selector, pseudo, property]) => new Promise((done) =
 
 @pytest.fixture
 def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
-    """A server with the fake camera of the tests and a servo that does nothing."""
+    """A server with the fake camera of the tests and a servo that does nothing.
+
+    The storage limit is 500 MB, the number that the tests of the recordings
+    page expect. Its default is a share of the disk of the computer.
+    """
     monkeypatch.setattr(motor, "rotate", lambda *args, **kwargs: None)
-    return f"http://localhost:{start_server(FakeJpegSource(), tmp_path)}"
+    settings = '{"camera_idle_timeout": 0.2, "recording_limit_mb": 500}'
+    return f"http://localhost:{start_server(FakeJpegSource(), tmp_path, settings)}"
 
 
 @pytest.fixture

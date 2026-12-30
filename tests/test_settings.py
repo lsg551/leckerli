@@ -1,7 +1,9 @@
 import dataclasses
 import json
+import shutil
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -148,6 +150,32 @@ def test_an_unknown_setting_is_rejected() -> None:
 def test_a_value_outside_its_limits_is_rejected(name: str, value: float) -> None:
     with pytest.raises(ValueError, match=name):
         Settings().replace({name: value})
+
+
+@pytest.mark.parametrize(
+    ("total", "expected"),
+    [
+        pytest.param(64_000_000_000, 10_000, id="64 GB"),
+        pytest.param(31_900_000_000, 5_000, id="32 GB"),
+        pytest.param(30_000_000_000, 5_000, id="half a GB rounds up"),
+        pytest.param(8_000_000_000, 1_000, id="8 GB rounds down"),
+        pytest.param(1_000_000_000, 1_000, id="less than the minimum"),
+        pytest.param(128_000_000_000, 19_000, id="128 GB stays below the cap"),
+        pytest.param(2_000_000_000_000, 20_000, id="more than the cap"),
+        pytest.param(None, 1_000, id="no size"),
+    ],
+)
+def test_the_storage_limit_of_a_new_device_is_a_share_of_the_disk(
+    monkeypatch: pytest.MonkeyPatch, total: int | None, expected: int
+) -> None:
+    def disk_usage(path: Path) -> SimpleNamespace:
+        if total is None:
+            raise OSError("no such device")
+        return SimpleNamespace(total=total)
+
+    monkeypatch.setattr(shutil, "disk_usage", disk_usage)
+
+    assert Settings().recording_limit_mb == expected
 
 
 def test_the_shortest_pulse_must_be_below_the_longest_one() -> None:

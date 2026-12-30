@@ -409,9 +409,13 @@ def test_a_warning_tells_when_the_card_has_less_room_than_the_limit(
     recorder = Recorder(None, None, tmp_path / FOLDER)
 
     # Said once, when the limit comes into use, not after every other change.
+    # The limit is given because its default is a share of the disk of the
+    # computer that runs the tests.
     with structlog.testing.capture_logs() as logs:
-        recorder.configure(Settings().replace(ON))
-        recorder.configure(Settings().replace({**ON, "jpeg_quality": 80}))
+        recorder.configure(Settings().replace({**ON, "recording_limit_mb": 500}))
+        recorder.configure(
+            Settings().replace({**ON, "recording_limit_mb": 500, "jpeg_quality": 80})
+        )
         recorder.configure(Settings().replace({**ON, "recording_limit_mb": 1000}))
 
     warnings = [

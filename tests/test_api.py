@@ -811,9 +811,12 @@ def test_a_saved_idle_timeout_reaches_the_camera_switch(tmp_path: Path) -> None:
     assert publisher.idle_timeout == 0.5
 
 
-# The recording of dispenses switched on, with a dispense and a clip that end quickly.
+# The recording of dispenses switched on, with a dispense and a clip that end
+# quickly. The storage limit is given because its default is a share of the disk
+# of the computer that runs the tests.
 RECORDING = {
     "camera_idle_timeout": 0.2,
+    "recording_limit_mb": 500,
     "recording_auto": True,
     "dispense_duration": 0.1,
     "recording_after": 0.1,
@@ -1221,7 +1224,11 @@ def test_a_dispense_with_a_full_folder_is_answered_without_a_recording(
 
 
 def test_the_recordings_page_shows_the_count_and_an_empty_list_by_default(tmp_path: Path) -> None:
-    port = start_server(None, tmp_path)
+    # The storage limit is given because its default is a share of the disk of
+    # the computer that runs the tests.
+    port = start_server(
+        None, tmp_path, settings='{"camera_idle_timeout": 0.2, "recording_limit_mb": 500}'
+    )
 
     # Nothing is recorded yet: the count and the line of the empty list. That
     # dispenses are not recorded by default is a setting, which the settings

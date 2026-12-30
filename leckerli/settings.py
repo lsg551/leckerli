@@ -13,6 +13,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import shutil
 import threading
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -126,6 +127,32 @@ def default_recordings_dir() -> Path:
     return Path(data_home) / "leckerli" / "recordings"
 
 
+# The storage limit of a new device: this share of the disk of the home folder,
+# which on the Pi is the card the recordings are stored on, rounded to whole
+# GB. It is at least `_LIMIT_MIN_MB` and at most `_LIMIT_MAX_MB`: on a large
+# disk, 15 % is more video than anyone wants to look through.
+_LIMIT_SHARE = 0.15
+_LIMIT_MIN_MB = 1_000
+_LIMIT_MAX_MB = 20_000
+
+
+def _default_limit_mb() -> int:
+    """Give the storage limit that a new device starts with, in MB.
+
+    Returns:
+        The share of the disk of the home folder, rounded to whole GB, but
+        between `_LIMIT_MIN_MB` and `_LIMIT_MAX_MB`. A disk whose size cannot be
+        read gives `_LIMIT_MIN_MB`.
+    """
+    try:
+        total = shutil.disk_usage(Path.home()).total
+    except OSError:
+        return _LIMIT_MIN_MB
+    share = int(total * _LIMIT_SHARE) // 1_000_000
+    # To the nearest GB, so that the page shows a round number; half rounds up.
+    return max(_LIMIT_MIN_MB, min((share + 500) // 1_000 * 1_000, _LIMIT_MAX_MB))
+
+
 @dataclasses.dataclass(frozen=True, slots=True)
 class Settings:
     """The settings, with the values a new device starts with.
@@ -142,7 +169,7 @@ class Settings:
     recording_manual: bool = True
     recording_after: float = 60.0
     recording_manual_minutes: float = 5.0
-    recording_limit_mb: int = 500
+    recording_limit_mb: int = dataclasses.field(default_factory=_default_limit_mb)
     servo_pin: int = 18
     servo_min_pulse_ms: float = 1.0
     servo_max_pulse_ms: float = 2.0
