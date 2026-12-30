@@ -355,6 +355,8 @@ class Picamera2Source(FrameSource):
         recording_bitrate: int = VIDEO_BITRATE,
         encoder_factory: Callable[[int, int], Any],
         output_factory: Callable[[Path], Any],
+        clock: Callable[[], float] = time.monotonic,
+        pause: Callable[[float], None] = time.sleep,
     ) -> None:
         """Set up the source.
 
@@ -372,6 +374,11 @@ class Picamera2Source(FrameSource):
                 picamera2 stays out of this module, so that fakes can stand in.
             output_factory: Creates, for the path of a recording, where the
                 encoder writes, e.g. picamera2's `PyavOutput`.
+            clock: Gives the time in seconds that paces the live pictures.
+                A test passes its own clock, so that it changes nothing for
+                the other threads of the program.
+            pause: Waits the given seconds before the next live picture.
+                A test passes its own.
         """
         self._camera_factory = camera_factory
         self.jpeg_quality = jpeg_quality
@@ -382,6 +389,8 @@ class Picamera2Source(FrameSource):
         self.recording_bitrate = recording_bitrate
         self._encoder_factory = encoder_factory
         self._output_factory = output_factory
+        self._clock = clock
+        self._pause = pause
         self._camera: Camera | None = None
         # The camera and the encoder of the recording that runs.
         self._recording: tuple[Camera, Any] | None = None
@@ -491,17 +500,17 @@ class Picamera2Source(FrameSource):
             # deadline keeps the rate steady without catching up after a slow
             # frame; the first picture comes at once.
             interval = 1 / self.video_fps
-            deadline = time.monotonic()
+            deadline = self._clock()
             while True:
                 buffer = io.BytesIO()
                 camera.capture_file(buffer, format="jpeg", name="lores")
                 yield buffer.getvalue()
                 deadline += interval
-                pause = deadline - time.monotonic()
+                pause = deadline - self._clock()
                 if pause > 0:
-                    time.sleep(pause)
+                    self._pause(pause)
                 else:
-                    deadline = time.monotonic()
+                    deadline = self._clock()
         finally:
             self._camera = None
 

@@ -84,9 +84,7 @@ def test_picamera2_source_sets_the_camera_up_for_two_streams_and_releases_it() -
     assert [entry["event"] for entry in logs] == ["camera started", "camera stopped"]
 
 
-def test_the_live_stream_shows_the_configured_number_of_frames_per_second(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_the_live_stream_shows_the_configured_number_of_frames_per_second() -> None:
     clock = [0.0]
     pauses: list[float] = []
 
@@ -94,9 +92,12 @@ def test_the_live_stream_shows_the_configured_number_of_frames_per_second(
         pauses.append(seconds)
         clock[0] += seconds
 
-    monkeypatch.setattr(camera.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(camera.time, "sleep", pause)
-    source = source_for(FakeCamera(), video_fps=5, recording_fps=15)
+    # The source gets its own clock and pause. Nothing is replaced for the
+    # whole program, so a camera that an earlier test left running changes
+    # nothing here.
+    source = source_for(
+        FakeCamera(), video_fps=5, recording_fps=15, clock=lambda: clock[0], pause=pause
+    )
 
     frames = source.frames()
     # The first picture comes at once; the next one waits for its time.
