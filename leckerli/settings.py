@@ -77,6 +77,16 @@ CHOICES: dict[str, tuple[str, dict[str, str]]] = {
             "1920x1080": "1920 x 1080",
         },
     ),
+    "log_level": (
+        "Log level",
+        {
+            "critical": "Critical",
+            "error": "Error",
+            "warning": "Warning",
+            "info": "Info",
+            "debug": "Debug",
+        },
+    ),
 }
 
 # The groups of the settings on the page: title -> the settings in the group.
@@ -101,6 +111,10 @@ SECTIONS: dict[str, tuple[str, ...]] = {
     ),
     "Servo": ("servo_pin", "servo_min_pulse_ms", "servo_max_pulse_ms"),
 }
+
+# The settings the System page shows instead of a group of the settings page:
+# they belong to the device as a whole, next to what that page downloads.
+ON_SYSTEM_PAGE: tuple[str, ...] = ("log_level",)
 
 # What the "i" next to the title of a group says about it: title -> the text.
 DESCRIPTIONS: dict[str, str] = {
@@ -255,6 +269,7 @@ class Settings:
     servo_pin: int = 18
     servo_min_pulse_ms: float = 1.0
     servo_max_pulse_ms: float = 2.0
+    log_level: str = "info"
 
     def __post_init__(self) -> None:
         """Check every value against its limits.

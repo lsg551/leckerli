@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 import os
+import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -235,6 +238,85 @@ def test_install_keeps_the_journal_on_the_card(
     service.install()
 
     assert commands == []
+
+
+@pytest.mark.parametrize(
+    ("days", "since"),
+    [(None, ()), (1, ("--since=1 days ago",)), (7, ("--since=7 days ago",))],
+    ids=["everything", "a day", "a week"],
+)
+def test_the_log_is_read_from_the_journal_of_the_unit(
+    commands: list[tuple[str, ...]], days: int | None, since: tuple[str, ...]
+) -> None:
+    service.Journal().read(days)
+
+    # The journal of the unit, with the time of each line in UTC, and only as
+    # far back as the days say.
+    assert commands == [
+        (
+            "journalctl",
+            "--unit=leckerli.service",
+            *since,
+            "--no-pager",
+            "--output=short-iso",
+            "--utc",
+        )
+    ]
+
+
+def test_the_log_holds_what_journalctl_prints(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        service.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess((), 0, stdout=b"the log"),
+    )
+
+    assert service.Journal().read() == b"the log"
+
+
+def test_an_error_of_journalctl_is_raised_with_its_message(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        service.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(
+            (), 1, stderr=b"Failed to parse timestamp: week\n"
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="Failed to parse timestamp: week"):
+        service.Journal().read()
+
+
+def test_the_mock_journal_holds_a_sample_like_that_of_a_pi() -> None:
+    lines = service.MockJournal().read().splitlines(keepends=True)
+
+    # The oldest first. Each line has its time in UTC and says who wrote it,
+    # as journalctl prints the journal: systemd once, then the service, whose
+    # lines are JSON with a time of their own.
+    assert [line[:19] for line in lines] == sorted(line[:19] for line in lines)
+    assert lines[0].endswith(b" systemd[1]: Started leckerli.service.\n")
+    for line in lines:
+        assert re.fullmatch(rb"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00 \S+ \S+: .*\n", line)
+    for line in lines[1:]:
+        record = json.loads(line.split(b": ", 1)[1])
+        assert record["logger"].startswith("leckerli.")
+        assert record["level"] == "info"
+        assert record["timestamp"].endswith("Z")
+
+
+def test_the_mock_journal_leaves_out_lines_that_lie_further_back_than_the_days() -> None:
+    everything = service.MockJournal().read()
+    last_day = service.MockJournal().read(days=1)
+
+    # The service started three days ago, and an hour ago a treat was
+    # dispensed: only the latter is among the last 24 hours.
+    assert b'"event": "starting leckerli"' in everything
+    assert b"Started leckerli.service." in everything
+    assert b'"event": "dispensed a treat"' in last_day
+    assert everything.endswith(last_day)
+    assert len(last_day) < len(everything)
 
 
 def test_install_replaces_an_old_link(link_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

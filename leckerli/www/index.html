@@ -24,12 +24,33 @@
             </a>
             Leckerli
         </h1>
-        <a href="/settings" aria-label="Settings" title="Settings"
-           class="absolute top-1/2 right-4 -translate-y-1/2 rounded-full p-2 text-gray-500 hover:bg-gray-100">
+        <!-- The menu leads to the other pages. The browser opens and closes it
+             (popover), also on a tap outside or on Esc; a tap on a row goes to
+             its page. A popover is laid out against the screen, not against
+             the header: so the menu opens 4.25rem from the top, under the
+             header of 4rem, with its right edge in line with the button. It
+             carries no class for its display: that would keep it open. -->
+        <button type="button" popovertarget="menu" aria-label="Menu" title="Menu"
+                class="absolute top-1/2 right-4 -translate-y-1/2 cursor-pointer rounded-full p-2 text-gray-500 hover:bg-gray-100">
             <svg xmlns="http://www.w3.org/2000/svg" class="size-6" aria-hidden="true">
-                <use href="/icons.svg#settings"/>
+                <use href="/icons.svg#menu"/>
             </svg>
-        </a>
+        </button>
+        <nav id="menu" popover
+             class="fixed inset-auto top-17 right-4 m-0 min-w-40 space-y-0.5 rounded-xl border border-gray-200 bg-white p-1 shadow-lg">
+            <a href="/settings" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-gray-100">
+                <svg xmlns="http://www.w3.org/2000/svg" class="size-5" aria-hidden="true">
+                    <use href="/icons.svg#settings"/>
+                </svg>
+                Settings
+            </a>
+            <a href="/system" class="flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-gray-100">
+                <svg xmlns="http://www.w3.org/2000/svg" class="size-5" aria-hidden="true">
+                    <use href="/icons.svg#info"/>
+                </svg>
+                System
+            </a>
+        </nav>
     </header>
 
     <main class="flex min-h-0 w-full flex-1 flex-col items-center justify-center p-4">

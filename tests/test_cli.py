@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,6 +11,7 @@ from leckerli import cli
 from leckerli.activity import DISPENSE, Activity
 from leckerli.lib import camera, motor
 from leckerli.lib.camera import Picamera2Source, StdinMjpegSource
+from leckerli.service import Journal, MockJournal
 from leckerli.settings import Settings, SettingsStore
 
 
@@ -21,6 +23,7 @@ def test_serve_defaults() -> None:
     assert args.camera is False
     assert args.camera_stdin is False
     assert args.mock_servo is False
+    assert args.mock_log is False
     assert args.config == cli.default_config_path()
     assert args.recordings_dir == cli.default_recordings_dir()
     assert args.data_dir == cli.default_data_dir()
@@ -202,6 +205,9 @@ def test_serve_passes_the_options_to_the_server(
 
     monkeypatch.setattr(cli, "create_server", fake_create_server)
 
+    # A runner or a shell may be a service of systemd itself, so that its
+    # variable names one; this server is started by hand.
+    monkeypatch.delenv("INVOCATION_ID", raising=False)
     config_file = tmp_path / "config.json"
     recordings = tmp_path / "recordings"
     data = tmp_path / "data"
@@ -238,9 +244,92 @@ def test_serve_passes_the_options_to_the_server(
         "www_dir": cli._DEFAULT_WWW_DIR,
         "frame_source": None,
         "recordings_dir": recordings,
+        # Started by hand, the log goes to the terminal, not to the journal.
+        "journal": None,
         "served": True,
         "closed": True,
     }
+
+
+@pytest.mark.parametrize(
+    ("as_a_service", "with_the_sample", "journal"),
+    [(False, False, None), (False, True, MockJournal), (True, True, Journal)],
+    ids=["by hand", "by hand, with the sample", "as a service"],
+)
+def test_serve_hands_the_server_its_journal(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    as_a_service: bool,
+    with_the_sample: bool,
+    journal: type[Journal] | None,
+) -> None:
+    journals: list[Journal | None] = []
+
+    class FakeServer:
+        def serve_forever(self) -> None:
+            pass
+
+        def server_close(self) -> None:
+            pass
+
+    def fake_create_server(*args: object, journal: Journal | None, **kwargs: object) -> FakeServer:
+        journals.append(journal)
+        return FakeServer()
+
+    monkeypatch.setattr(cli, "create_server", fake_create_server)
+    argv = ["serve", "--config", str(tmp_path / "config.json")]
+    if with_the_sample:
+        argv.append("--mock-log")
+
+    # systemd sets the variable for a service, and only then goes the log to
+    # its journal. A runner or a shell may be a service itself, so a start by
+    # hand takes the variable away.
+    monkeypatch.delenv("INVOCATION_ID", raising=False)
+    if as_a_service:
+        monkeypatch.setenv("INVOCATION_ID", "6a4d0a1e-c6e0-4d0b-9f6a-2d3b4c5d6e7f")
+    cli.run(argv)
+
+    # By hand there is no log to download, unless the sample is asked for. As
+    # a service the journal holds the real log, whatever the flag says.
+    (handed_over,) = journals
+    if journal is None:
+        assert handed_over is None
+    else:
+        assert type(handed_over) is journal
+        assert handed_over.unit == cli.service.UNIT_NAME
+
+
+@pytest.mark.parametrize(
+    ("arguments", "variable"),
+    [(["--log-level", "debug"], None), ([], "debug")],
+    ids=["flag", "variable"],
+)
+def test_a_level_given_for_a_run_is_kept_at_the_start(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    arguments: list[str],
+    variable: str | None,
+) -> None:
+    # The stored level is another one: a level given for a run wins at the
+    # start, and what the owner saves on the System page applies from then on.
+    config = tmp_path / "config.json"
+    config.write_text('{"log_level": "warning"}')
+
+    class FakeServer:
+        def serve_forever(self) -> None:
+            pass
+
+        def server_close(self) -> None:
+            pass
+
+    monkeypatch.setattr(cli, "create_server", lambda *args, **kwargs: FakeServer())
+    monkeypatch.delenv("LECKERLI_LOG_LEVEL", raising=False)
+    if variable is not None:
+        monkeypatch.setenv("LECKERLI_LOG_LEVEL", variable)
+
+    cli.run(["serve", "--config", str(config), *arguments])
+
+    assert logging.getLogger().getEffectiveLevel() == logging.DEBUG
 
 
 def test_serve_tells_systemd_that_it_is_ready(

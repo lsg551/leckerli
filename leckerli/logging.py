@@ -85,3 +85,15 @@ def configure(level: str = DEFAULT_LEVEL, fmt: LogFormat = DEFAULT_FORMAT) -> No
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(numeric_level)
+
+
+def set_level(level: str) -> None:
+    """Change the level of the log while the program runs; `configure` sets it at the start.
+
+    structlog asks the root logger whether a record passes, so its level is
+    all that changes.
+
+    Raises:
+        KeyError: If the log level is not one of the accepted names.
+    """
+    logging.getLogger().setLevel(_LEVELS[level])

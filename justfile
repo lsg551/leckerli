@@ -27,13 +27,15 @@ default: build
 build:
     uv build
 
-# The servo is a mock, so that dispensing can be tried without a Pi.
+# The servo is a mock, so that dispensing can be tried without a Pi, and the
+# log of the service is a sample, so that the System page has something to
+# download.
 
 # Start the server for development on port 8000, restarting it on changes
 [group("build")]
 dev:
     uv run python tests/dev/activity.py --if-missing
-    uvx watchfiles --filter python "uv run leckerli serve --mock-servo -a localhost -p 8000" leckerli
+    uvx watchfiles --filter python "uv run leckerli serve --mock-servo --mock-log -a localhost -p 8000" leckerli
 
 # Like `dev`, with a moving test pattern from FFmpeg as the camera, so no Pi
 # is needed: the stream can be watched and recorded, through FFmpeg.
@@ -43,7 +45,7 @@ dev:
 dev-camera:
     uv run python tests/dev/activity.py --if-missing
     uvx watchfiles --filter python \
-        "bash -c 'ffmpeg -v error -re -f lavfi -i testsrc=size=640x480:rate=10 -c:v mjpeg -q:v 5 -f mjpeg - | uv run leckerli serve --camera-stdin --mock-servo -a localhost -p 8000'" \
+        "bash -c 'ffmpeg -v error -re -f lavfi -i testsrc=size=640x480:rate=10 -c:v mjpeg -q:v 5 -f mjpeg - | uv run leckerli serve --camera-stdin --mock-servo --mock-log -a localhost -p 8000'" \
         leckerli
 
 # Write sample recordings into the recordings folder, to try the recordings page. Needs FFmpeg

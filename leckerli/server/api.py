@@ -9,6 +9,7 @@ import re
 import socket
 import time
 from collections.abc import Callable, Iterator, Mapping
+from datetime import UTC, datetime
 from functools import partial
 from http.server import HTTPServer, SimpleHTTPRequestHandler
 from itertools import chain
@@ -19,14 +20,17 @@ from urllib.parse import parse_qs, urlparse
 import structlog
 
 from .. import __version__
+from .. import logging as log_config
 from ..activity import DISPENSE, Activity, shown_days
 from ..lib import motor
 from ..lib.camera import FrameSource, Picamera2Source, StdinMjpegSource
+from ..service import Journal
 from ..settings import Settings, SettingsStore
 from .html import (
     REASON_TEXT,
     activity_html,
     failure_html,
+    logging_html,
     recording_html,
     recordings_html,
     settings_actions,
@@ -59,14 +63,27 @@ class Handler(SimpleHTTPRequestHandler):
     settings: SettingsStore
     # The log of what happened on the device, which `/api/activity` shows.
     activity: Activity
+    # The log of the service in the journal of systemd, which `/api/log` lets
+    # the owner download. None outside the service, whose log goes to the
+    # terminal; `create_server` sets it.
+    journal: Journal | None
     # Ends a connection that stops taking data for this long. Without it a
     # viewer that stops reading (a phone leaving the Wi-Fi) keeps its thread
     # and its subscription alive, so the camera would never switch off.
     timeout = SOCKET_TIMEOUT_SECONDS
 
-    def _send(self, body: bytes, content_type: str, status: int = 200) -> None:
+    def _send(
+        self,
+        body: bytes,
+        content_type: str,
+        status: int = 200,
+        *,
+        filename: str | None = None,
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
+        if filename is not None:
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -659,11 +676,67 @@ class Handler(SimpleHTTPRequestHandler):
         """Answer the version of the installed package: text for the page, JSON otherwise."""
         self._answer(html.escape(__version__), {"version": __version__})
 
+    def _system(self) -> None:
+        """Answer what the System page shows: its groups for the page, data for a program."""
+        download = "/api/log" if self.journal is not None else None
+        group = logging_html(self.settings.current, download=download is not None)
+        self._answer(group, {"log": download})
+
+    def _download_log(self) -> None:
+        """Send the log of the service as a download, or answer why there is none.
+
+        How many days back the log goes is named in the query string
+        (`days`); without it, all of it goes. A program gets the same file.
+        """
+        try:
+            days = self._days()
+        except ValueError as error:
+            self._send_json({"error": "invalid days", "detail": str(error)}, status=400)
+            return
+        if self.journal is None:
+            self._send_json(
+                {
+                    "error": "log unavailable",
+                    "detail": "the log can be downloaded only while leckerli runs as a service",
+                },
+                status=503,
+            )
+            return
+        try:
+            body = self.journal.read(days)
+        except (OSError, RuntimeError) as error:
+            log.warning("the log could not be read", error=str(error))
+            self._send_json({"error": "log unavailable", "detail": str(error)}, status=503)
+            return
+        # The name says when it was downloaded. The log is in UTC, so is the day.
+        day = f"{datetime.now(UTC):%Y-%m-%d}"
+        self._send(body, "text/plain; charset=utf-8", filename=f"leckerli-{day}.log")
+
+    def _days(self) -> int | None:
+        """Give how many days back the log goes that the query string names, or None for all of it.
+
+        Returns:
+            The number of days, or None when the query string names none.
+
+        Raises:
+            ValueError: If the query string names anything but a whole number
+                from 1 to 9999.
+        """
+        # A request may name `days` more than once; the first one counts.
+        values = parse_qs(urlparse(self.path).query, keep_blank_values=True).get("days", [""])
+        days = values[0]
+        if not days:
+            return None
+        if not re.fullmatch(r"[1-9][0-9]{0,3}", days):
+            raise ValueError(f"days must be a whole number from 1 to 9999, not {days!r}")
+        return int(days)
+
     # The pages whose address has no file name: address -> the file of the page.
     _pages: ClassVar[dict[str, str]] = {
         "/settings": "/settings.html",
         "/recordings": "/recordings.html",
         "/activity": "/activity.html",
+        "/system": "/system.html",
     }
 
     # (HTTP method, path) -> the method that handles it. A new endpoint is a
@@ -671,6 +744,8 @@ class Handler(SimpleHTTPRequestHandler):
     _routes: ClassVar[dict[tuple[str, str], Callable[[Handler], None]]] = {
         ("GET", "/video"): _stream_video,
         ("GET", "/api/version"): _version,
+        ("GET", "/api/system"): _system,
+        ("GET", "/api/log"): _download_log,
         ("GET", "/api/activity"): _activity,
         ("GET", "/api/recording"): _recording_state,
         ("POST", "/api/recording"): _start_recording,
@@ -696,6 +771,7 @@ def create_server(
     frame_source: FrameSource | None = None,
     recordings_dir: Path,
     activity: Activity,
+    journal: Journal | None = None,
 ) -> HTTPServer:
     """Create the HTTP server, wired up with its settings and frame source.
 
@@ -712,6 +788,9 @@ def create_server(
             recordings started by hand. It is made when it does not exist.
         activity: The log of what happened on the device. Every dispense is
             written to it, and `/api/activity` shows it.
+        journal: The log of the service in the journal of systemd, or None
+            when there is none, outside the service. `/api/log` sends it as
+            a download, and the System page offers that only with one.
 
     Returns:
         The server, not yet serving.
@@ -730,12 +809,13 @@ def create_server(
     )
     Handler.recorder = recorder = Recorder(frame_source, publisher, recordings_dir)
     Handler.activity = activity
+    Handler.journal = journal
 
     def apply(current: Settings) -> None:
         # A saved setting takes effect without a restart: how long the camera
         # stays on after the last viewer leaves, the pictures of the camera (it
-        # starts again for a change while it runs), and what and how long a
-        # dispense records.
+        # starts again for a change while it runs), what and how long a dispense
+        # records, and the level of the log.
         if publisher is not None:
             publisher.idle_timeout = current.camera_idle_timeout
         if isinstance(frame_source, (Picamera2Source, StdinMjpegSource)):
@@ -761,6 +841,7 @@ def create_server(
                 assert publisher is not None
                 publisher.restart()
         recorder.configure(current)
+        log_config.set_level(current.log_level)
 
     apply(settings.current)
     settings.on_change(apply)

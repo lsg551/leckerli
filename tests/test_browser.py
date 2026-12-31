@@ -24,7 +24,7 @@ from leckerli import __version__
 from leckerli.activity import DISPENSE
 from leckerli.lib import motor
 from leckerli.settings import DESCRIPTIONS
-from tests.helpers import FakeJpegSource, start_server, wait_until
+from tests.helpers import FakeJournal, FakeJpegSource, start_server, wait_until
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -52,11 +52,13 @@ def origin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     """A server with the fake camera of the tests and a servo that does nothing.
 
     The storage limit is 500 MB, the number that the tests of the recordings
-    page expect. Its default is a share of the disk of the computer.
+    page expect. Its default is a share of the disk of the computer. Its
+    journal is a fake one, so that the System page has a log to download.
     """
     monkeypatch.setattr(motor, "rotate", lambda *args, **kwargs: None)
     settings = '{"camera_idle_timeout": 0.2, "recording_limit_mb": 500}'
-    return f"http://localhost:{start_server(FakeJpegSource(), tmp_path, settings)}"
+    port = start_server(FakeJpegSource(), tmp_path, settings, journal=FakeJournal())
+    return f"http://localhost:{port}"
 
 
 @pytest.fixture
@@ -79,8 +81,14 @@ def page(origin: str) -> Iterator[Any]:
         browser.close()
 
 
+def open_from_menu(page: Any, path: str) -> None:
+    """Go from the main page to a page that its menu leads to."""
+    page.click('button[aria-label="Menu"]')
+    page.click(f'#menu a[href="{path}"]')
+
+
 def test_the_round_button_starts_and_stops_a_recording(page: Any) -> None:
-    # The version is on the settings page, not here.
+    # The version is on the System page, not here.
     expect(page.locator("footer")).not_to_contain_text("leckerli v")
     # The server fills the state of the button in.
     expect(page.locator("#record")).to_be_enabled()
@@ -154,12 +162,7 @@ def test_the_settings_page_saves_only_what_was_changed(
     page: Any, origin: str, tmp_path: Path
 ) -> None:
     config = tmp_path / "config.json"
-    page.click('a[aria-label="Settings"]')
-    # The version stands in the title row, and the name links to the project.
-    expect(page.locator("nav")).to_contain_text(f"leckerli v{__version__}")
-    expect(page.locator('nav a[href="https://github.com/lsg551/leckerli"]')).to_have_text(
-        "leckerli"
-    )
+    open_from_menu(page, "/settings")
     quality = page.locator('input[name="jpeg_quality"]')
     save = page.locator("#save")
     expect(quality).to_have_value("90")
@@ -201,7 +204,7 @@ def test_the_settings_page_saves_only_what_was_changed(
 
 
 def test_the_bitrate_hint_follows_the_recording_settings(page: Any) -> None:
-    page.click('a[aria-label="Settings"]')
+    open_from_menu(page, "/settings")
     hint = page.locator("#bitrate-hint")
     resolution = page.locator('select[name="recording_resolution"]')
     fps = page.locator('input[name="recording_fps"]')
@@ -273,7 +276,7 @@ def test_the_preview_box_follows_the_shape_of_the_recording(page: Any, origin: s
 
 
 def test_the_i_of_a_group_opens_what_the_group_is_for(page: Any) -> None:
-    page.click('a[aria-label="Settings"]')
+    open_from_menu(page, "/settings")
     info = page.locator('#settings button[popovertarget="help-0"]')
     box = page.locator("#help-0")
 
@@ -298,7 +301,7 @@ def test_the_i_of_a_group_opens_what_the_group_is_for(page: Any) -> None:
 def test_the_bar_stays_in_reach_and_says_that_the_settings_were_saved(page: Any) -> None:
     # A screen as small as an iPhone SE: the form is taller than it.
     page.set_viewport_size({"width": 375, "height": 548})
-    page.click('a[aria-label="Settings"]')
+    open_from_menu(page, "/settings")
     save = page.locator("#save")
     message = page.locator("#settings-message")
 
@@ -320,6 +323,37 @@ def test_the_bar_stays_in_reach_and_says_that_the_settings_were_saved(page: Any)
     expect(message).to_have_text("Settings saved")
     message.click()
     expect(message).to_be_empty()
+
+
+def test_the_system_page_sets_the_level_of_the_log_and_downloads_it(
+    page: Any, origin: str, tmp_path: Path
+) -> None:
+    open_from_menu(page, "/system")
+    expect(page).to_have_url(f"{origin}/system")
+    # The version stands in the title row, and the name links to the project.
+    expect(page.locator("nav")).to_contain_text(f"leckerli v{__version__}")
+    expect(page.locator('nav a[href="https://github.com/lsg551/leckerli"]')).to_have_text(
+        "leckerli"
+    )
+
+    # The level is saved as soon as it is chosen, and the page says so. The
+    # stored level is the one the page shows when it comes again.
+    page.select_option("#log-level", "debug")
+    expect(page.locator("#log-level-message")).to_have_text("Saved")
+    config = tmp_path / "config.json"
+    assert wait_until(lambda: json.loads(config.read_text())["log_level"] == "debug")
+    page.reload()
+    expect(page.locator("#log-level")).to_have_value("debug")
+
+    # The owner types how many days back the log goes. The answer is a
+    # download, named after the day in UTC as the log is, and the page stays.
+    page.fill("#log input", "3")
+    with page.expect_download() as downloading:
+        page.click("#log button")
+    download = downloading.value
+    assert download.suggested_filename == f"leckerli-{datetime.now(UTC):%Y-%m-%d}.log"
+    assert Path(download.path()).read_bytes() == b"The log since 3 days ago"
+    expect(page).to_have_url(f"{origin}/system")
 
 
 def test_the_recordings_page_shows_when_a_recording_started_in_the_time_of_the_viewer(

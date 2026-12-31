@@ -13,6 +13,7 @@ from typing import Any, override
 from leckerli.activity import Activity
 from leckerli.lib.camera import FrameSource
 from leckerli.server.api import create_server
+from leckerli.service import Journal
 from leckerli.settings import SettingsStore
 
 WWW_DIR = Path(__file__).resolve().parent.parent / "leckerli" / "www"
@@ -26,6 +27,7 @@ def start_server(
     *,
     www_dir: Path = WWW_DIR,
     activity: Activity | None = None,
+    journal: Journal | None = None,
 ) -> int:
     """Start a server on an ephemeral loopback port.
 
@@ -43,6 +45,8 @@ def start_server(
         activity: The activity log of the server. By default an empty one in
             `tmp_path`, whose days are counted in UTC whatever the time zone
             of the computer that runs the tests.
+        journal: The log of the service, or None to leave `/api/log`
+            unavailable, as it is outside the service.
 
     Returns:
         The port the server listens on.
@@ -61,6 +65,7 @@ def start_server(
         activity=activity
         if activity is not None
         else Activity(tmp_path / "activity.jsonl", tz=UTC),
+        journal=journal,
     )
     # The server looks for a stop request every 10 ms instead of twice a
     # second, so that stopping it costs a test no half second.
@@ -256,6 +261,25 @@ class SilentSource(FrameSource):
     def frames(self) -> Generator[bytes, None, None]:
         time.sleep(self.delay)
         yield b"late"  # pragma: no cover - never reached in tests
+
+
+class FakeJournal(Journal):
+    """A stand-in for the journal of the service.
+
+    Its text says how many days it was asked for, so that a test can check
+    which log was asked for. One made with an error raises it instead.
+    """
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.error = error
+
+    @override
+    def read(self, days: int | None = None) -> bytes:
+        if self.error is not None:
+            raise self.error
+        if days is None:
+            return b"The whole log"
+        return f"The log since {days} days ago".encode()
 
 
 def wait_until(predicate: Callable[[], bool], *, timeout: float = 2.0) -> bool:

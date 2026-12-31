@@ -29,6 +29,7 @@ from tests.helpers import (
     WWW_DIR,
     BrokenSource,
     FakeCamera,
+    FakeJournal,
     FakeJpegSource,
     FakeSource,
     jpeg,
@@ -93,28 +94,34 @@ def test_serves_the_index_page(tmp_path: Path) -> None:
 
     assert status == 200
     assert b'id="stream"' in body
-    # The version is on the settings page.
+    # The version is on the System page.
     assert b"/api/version" not in body
 
 
-def test_the_settings_page_shows_the_version_and_waits_for_the_buttons(tmp_path: Path) -> None:
+def test_the_settings_page_waits_for_the_buttons(tmp_path: Path) -> None:
     port = start_server(None, tmp_path)
 
     _, _, page = request(port, "GET", "/settings")
 
-    # The version stands in the title row; the name links to the project.
-    assert (
-        b'<a href="https://github.com/lsg551/leckerli" class="hover:underline">leckerli</a>'
-        b' v<span hx-get="/api/version" hx-trigger="load"></span>' in page
-    )
     # The bar at the bottom gets the buttons from the server, and what it says
-    # about a save stands above them.
+    # about a save stands above them. The version is not on this page.
+    assert b"/api/version" not in page
     assert b'<div id="settings-bar">' in page
     assert page.index(b'id="settings-message"') < page.index(b'id="settings-actions"')
 
 
 @pytest.mark.parametrize(
-    "path", ["/", "/settings", "/activity", "/app.css", "/vendor/htmx.min.js", "/favicon.svg"]
+    "path",
+    [
+        "/",
+        "/settings",
+        "/recordings",
+        "/activity",
+        "/system",
+        "/app.css",
+        "/vendor/htmx.min.js",
+        "/favicon.svg",
+    ],
 )
 def test_page_files_are_asked_for_again_on_every_load(tmp_path: Path, path: str) -> None:
     port = start_server(None, tmp_path)
@@ -260,6 +267,8 @@ def test_a_dispense_that_worked_says_nothing_to_the_page(
         ("GET", "/api/version"),
         ("GET", "/api/settings"),
         ("GET", "/api/activity"),
+        ("GET", "/api/system"),
+        ("GET", "/api/log"),
         ("POST", "/api/dispense"),
     ],
 )
@@ -267,7 +276,7 @@ def test_api_answers_are_never_kept(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, method: str, path: str
 ) -> None:
     monkeypatch.setattr(api.motor, "rotate", lambda *args, **kwargs: None)
-    port = start_server(None, tmp_path)
+    port = start_server(None, tmp_path, journal=FakeJournal())
 
     status, headers = status_and_headers(port, method, path)
 
@@ -369,6 +378,189 @@ def test_version_answers_the_number_to_the_page(tmp_path: Path) -> None:
     assert status == 200
     assert content_type.startswith("text/html")
     assert body == __version__.encode()
+
+
+def test_the_menu_of_the_main_page_leads_to_the_other_pages(tmp_path: Path) -> None:
+    port = start_server(None, tmp_path)
+
+    _, _, page = request(port, "GET", "/")
+
+    # The browser opens and closes the menu itself (popover).
+    assert b'<button type="button" popovertarget="menu" aria-label="Menu"' in page
+    assert b'<nav id="menu" popover' in page
+    assert b'<a href="/settings"' in page
+    assert b'<a href="/system"' in page
+
+
+def test_serves_the_system_page(tmp_path: Path) -> None:
+    port = start_server(None, tmp_path)
+
+    status, _, page = request(port, "GET", "/system")
+
+    assert status == 200
+    assert b'hx-get="/api/system"' in page
+    # The version stands in the title row; the name links to the project.
+    assert (
+        b'<a href="https://github.com/lsg551/leckerli" class="hover:underline">leckerli</a>'
+        b' v<span hx-get="/api/version" hx-trigger="load"></span>' in page
+    )
+
+
+def test_the_system_page_shows_the_level_of_the_log_that_is_stored(tmp_path: Path) -> None:
+    port = start_server(
+        None, tmp_path, settings='{"camera_idle_timeout": 0.2, "log_level": "debug"}'
+    )
+
+    status, content_type, page = request(port, "GET", "/api/system", headers=PAGE)
+
+    # A group that sets the level of the log: one option per level, the one
+    # that is stored chosen. Without a journal of the service there is nothing
+    # to download, and a program gets no group.
+    assert (status, content_type.startswith("text/html")) == (200, True)
+    assert page.decode() == (
+        "<fieldset><legend>Logging</legend>"
+        '<p><label for="log-level">Log level</label><select id="log-level">'
+        '<option value="critical">Critical</option><option value="error">Error</option>'
+        '<option value="warning">Warning</option><option value="info">Info</option>'
+        '<option value="debug" selected>Debug</option></select>'
+        '<output id="log-level-message" aria-live="polite"></output></p></fieldset>'
+    )
+    assert json.loads(request(port, "GET", "/api/system")[2]) == {"log": None}
+
+
+def test_the_system_page_downloads_the_log_with_a_journal(tmp_path: Path) -> None:
+    port = start_server(None, tmp_path, journal=FakeJournal())
+
+    page = request(port, "GET", "/api/system", headers=PAGE)[2].decode()
+
+    # The group comes with a form that downloads the log: the number of days
+    # is the choice of the owner, kept from 1 to 9999 by the browser, and a
+    # button that is styled as text sends it. The level that is stored is chosen.
+    assert page.startswith(
+        "<fieldset><legend>Logging</legend>"
+        '<p><label for="log-level">Log level</label><select id="log-level">'
+    )
+    assert '<option value="info" selected>Info</option>' in page
+    assert page[page.index("<form") :] == (
+        '<form id="log" action="/api/log" method="get">'
+        "<label>The log of"
+        ' <span>the last <input type="number" name="days" min="1" max="9999" value="14"'
+        " required> days</span></label>"
+        '<button type="submit">Download</button></form></fieldset>'
+    )
+    # A program gets the address of the log instead.
+    assert json.loads(request(port, "GET", "/api/system")[2]) == {"log": "/api/log"}
+
+
+def test_the_level_of_the_log_that_is_stored_holds_from_the_start(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    log_config.configure(level="warning", fmt="json")
+    port = start_server(
+        None, tmp_path, settings='{"camera_idle_timeout": 0.2, "log_level": "debug"}'
+    )
+
+    request(port, "GET", "/")
+
+    # The server applies the stored level at its start: a request is logged,
+    # which only the debug level does.
+    assert "GET /" in capsys.readouterr().err
+
+
+def test_a_level_of_the_log_that_is_saved_holds_at_once(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    log_config.configure(level="info", fmt="json")
+    port = start_server(None, tmp_path)
+    request(port, "GET", "/")
+    assert "GET /" not in capsys.readouterr().err
+
+    status, _, _ = request(
+        port,
+        "PUT",
+        "/api/settings",
+        body=b'{"log_level": "debug"}',
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert status == 200
+    request(port, "GET", "/")
+    assert "GET /" in capsys.readouterr().err
+
+
+def test_the_log_is_downloaded(tmp_path: Path) -> None:
+    port = start_server(None, tmp_path, journal=FakeJournal())
+
+    assert request(port, "GET", "/api/log") == (200, "text/plain; charset=utf-8", b"The whole log")
+    # The answer is a file named after the day of the download, in UTC as the
+    # log is, and a browser never keeps it.
+    _, headers = status_and_headers(port, "GET", "/api/log")
+    day = f"{datetime.now(UTC):%Y-%m-%d}"
+    assert headers["content-disposition"] == f'attachment; filename="leckerli-{day}.log"'
+    assert headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    ("query", "log"),
+    [
+        ("", b"The whole log"),
+        ("?days=", b"The whole log"),
+        ("?days=1", b"The log since 1 days ago"),
+        ("?days=7", b"The log since 7 days ago"),
+        ("?days=30", b"The log since 30 days ago"),
+        ("?days=9999", b"The log since 9999 days ago"),
+    ],
+    ids=["no days", "empty days", "a day", "a week", "a month", "the most"],
+)
+def test_the_log_of_the_last_days_is_downloaded(tmp_path: Path, query: str, log: bytes) -> None:
+    port = start_server(None, tmp_path, journal=FakeJournal())
+
+    assert request(port, "GET", f"/api/log{query}") == (200, "text/plain; charset=utf-8", log)
+
+
+@pytest.mark.parametrize("days", ["0", "-1", "1.5", "week", "10000"])
+def test_days_that_are_no_number_of_days_are_refused(tmp_path: Path, days: str) -> None:
+    port = start_server(None, tmp_path, journal=FakeJournal())
+
+    status, content_type, body = request(port, "GET", f"/api/log?days={days}")
+
+    assert (status, content_type) == (400, "application/json")
+    assert json.loads(body) == {
+        "error": "invalid days",
+        "detail": f"days must be a whole number from 1 to 9999, not '{days}'",
+    }
+
+
+def test_the_log_is_unavailable_outside_the_service(tmp_path: Path) -> None:
+    port = start_server(None, tmp_path)
+
+    status, _, body = request(port, "GET", "/api/log")
+
+    assert status == 503
+    assert json.loads(body) == {
+        "error": "log unavailable",
+        "detail": "the log can be downloaded only while leckerli runs as a service",
+    }
+
+
+@pytest.mark.parametrize(
+    "error",
+    [OSError("journalctl is missing"), RuntimeError("No journal files were found")],
+    ids=["missing", "failed"],
+)
+def test_a_log_that_cannot_be_read_answers_503(tmp_path: Path, error: Exception) -> None:
+    port = start_server(None, tmp_path, journal=FakeJournal(error))
+
+    with structlog.testing.capture_logs() as logs:
+        status, _, body = request(port, "GET", "/api/log")
+
+    assert status == 503
+    assert json.loads(body) == {"error": "log unavailable", "detail": str(error)}
+    # The log of the service says why, next to what the owner gets to read.
+    warnings = [entry for entry in logs if entry["log_level"] == "warning"]
+    assert [(entry["event"], entry["error"]) for entry in warnings] == [
+        ("the log could not be read", str(error))
+    ]
 
 
 def test_a_client_that_hangs_up_prints_no_traceback(
@@ -490,12 +682,13 @@ def test_settings_answer_a_form_to_the_page(tmp_path: Path) -> None:
 
     assert status == 200
     assert content_type.startswith("text/html")
-    # One group per subject, and one control per setting.
-    groups = re.findall(rb"<legend>([^<]+)<button", body)
-    assert [group.decode() for group in groups] == list(SECTIONS)
-    assert body.count(b"<input ") + body.count(b"<select ") == len(dataclasses.fields(Settings))
-    for field in dataclasses.fields(Settings):
-        assert body.count(f'name="{field.name}"'.encode()) == 1
+    # One group per subject, and one control per setting. The level of the log
+    # is not among them: the System page sets it.
+    shown = [name for names in SECTIONS.values() for name in names]
+    assert body.count(b"<input ") + body.count(b"<select ") == len(shown)
+    for name in shown:
+        assert body.count(f'name="{name}"'.encode()) == 1
+    assert b'name="log_level"' not in body
     # The "i" of each group opens a box that says what the group is for; a
     # screen reader gets the same text from the button.
     for number, description in enumerate(DESCRIPTIONS.values()):
@@ -702,8 +895,22 @@ def test_the_page_and_programs_may_change_the_device(
         # A program may not send a name that is no setting.
         (b'{"treats": 3}', PROGRAM, "unknown setting 'treats'"),
         (b"[1]", PROGRAM, "the body must hold a JSON object"),
+        # The level of the log is one of its five names.
+        (
+            b'{"log_level": "verbose"}',
+            PROGRAM,
+            "log_level must be one of critical, error, warning, info, debug, not 'verbose'",
+        ),
     ],
-    ids=["too large", "decimal", "outside the limits", "empty", "unknown name", "no object"],
+    ids=[
+        "too large",
+        "decimal",
+        "outside the limits",
+        "empty",
+        "unknown name",
+        "no object",
+        "no level",
+    ],
 )
 def test_a_change_that_is_not_allowed_is_refused_and_not_stored(
     tmp_path: Path, body: bytes, headers: dict[str, str], reason: str

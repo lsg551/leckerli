@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="utf-8">
+    <title>System · Leckerli</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <link rel="stylesheet" href="/app.css">
+    <script src="/vendor/htmx.min.js" defer></script>
+</head>
+
+<body class="mx-auto flex min-h-dvh w-full max-w-160 flex-col bg-white p-4 text-gray-900">
+    <nav class="flex flex-wrap items-center gap-x-3 gap-y-1 pb-4">
+        <a href="/" aria-label="Back to the camera" title="Back to the camera"
+           class="rounded-full p-2 text-gray-500 hover:bg-gray-100">
+            <svg xmlns="http://www.w3.org/2000/svg" class="size-6" aria-hidden="true">
+                <use href="/icons.svg#back"/>
+            </svg>
+        </a>
+        <h1 class="text-2xl font-bold">System</h1>
+        <!-- The version comes from the device, so it tells which version runs
+             there. The word leckerli in front of it links to the project. -->
+        <p class="ms-auto text-2xs text-gray-400 has-[span:empty]:invisible">
+            <a href="https://github.com/lsg551/leckerli" class="hover:underline">leckerli</a> v<span hx-get="/api/version" hx-trigger="load"></span>
+        </p>
+    </nav>
+
+    <!-- The server sends the groups of the page. The download of the log is
+         among them only for the installed service. -->
+    <div id="system" hx-get="/api/system" hx-trigger="load"></div>
+
+    <script>
+        // The level of the log is saved as soon as it is chosen. What the page
+        // says next to it tells whether that worked, and names the reason when
+        // it did not, such as a card that can no longer be written. The group
+        // comes from the server after the page has loaded, so the page listens.
+        document.addEventListener('change', async (event) => {
+            if (event.target.id !== 'log-level') {
+                return;
+            }
+            const message = document.getElementById('log-level-message');
+            const response = await fetch('/api/settings', {
+                method: 'PUT',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({log_level: event.target.value}),
+            });
+            message.textContent = response.ok ? 'Saved' : (await response.json()).detail;
+        });
+    </script>
+</body>
+
+</html>

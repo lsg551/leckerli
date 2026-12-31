@@ -13,6 +13,7 @@ from leckerli.settings import (
     CHOICES,
     DESCRIPTIONS,
     FIELDS,
+    ON_SYSTEM_PAGE,
     SECTIONS,
     TOGGLES,
     Settings,
@@ -29,7 +30,12 @@ def entry_error(logs: Sequence[Mapping[str, Any]]) -> str:
 def test_the_groups_hold_every_setting_once() -> None:
     grouped = [name for names in SECTIONS.values() for name in names]
 
-    assert sorted(grouped) == sorted([*FIELDS, *TOGGLES, *CHOICES])
+    # The settings of the System page are not among them: that page shows them.
+    assert sorted(grouped) == sorted({*FIELDS, *TOGGLES, *CHOICES} - set(ON_SYSTEM_PAGE))
+
+
+def test_the_settings_of_the_system_page_are_settings() -> None:
+    assert set(ON_SYSTEM_PAGE) <= {*FIELDS, *TOGGLES, *CHOICES}
 
 
 def test_every_group_says_what_it_is_for() -> None:

@@ -1,0 +1,91 @@
+/* The System page. The HTML the server sends carries no classes, so its look
+   is set here. Its groups look like those of the settings page, but they have
+   rules of their own, so that the two pages can change separately. Built into
+   app.css by `just css`. */
+
+#system {
+    display: grid;
+    gap: 1.5rem;
+    margin-block: 1.5rem;
+}
+
+/* One group per subject: a box with its name. */
+#system fieldset {
+    display: grid;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0.75rem 1rem;
+    border: 1px solid var(--color-gray-200);
+    border-radius: var(--radius-lg);
+    color: var(--color-gray-700);
+}
+
+#system legend {
+    padding: 0 0.25rem;
+    font-weight: 600;
+}
+
+/* A row says at its left what it is for and holds its control at its right,
+   as a row of the settings page does. */
+#system p,
+#system form {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    margin: 0;
+}
+
+#system label {
+    margin-right: auto;
+}
+
+/* The number of days stays with the words around it when the row of the
+   download wraps on a narrow screen. */
+#system label span {
+    white-space: nowrap;
+}
+
+/* The field of the days lies in the text of its label. */
+#system input {
+    width: 4rem;
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--color-gray-300);
+    border-radius: var(--radius-md);
+    background: var(--color-white);
+    text-align: right;
+}
+
+#system select {
+    padding: 0.25rem 0.5rem;
+    border: 1px solid var(--color-gray-300);
+    border-radius: var(--radius-md);
+    background: var(--color-white);
+    color: inherit;
+}
+
+/* What the page says about the level it saved. */
+#system output {
+    font-size: 0.875rem;
+    color: var(--color-gray-500);
+}
+
+/* Nothing is said yet: the dropdown then reaches the edge of the group. */
+#system output:empty {
+    display: none;
+}
+
+/* The button that downloads the log is a button that submits the form, but it
+   looks like a link: underlined text in the colour of the page, which every
+   browser draws on a button. It stands at the right of the row, and a row
+   that is too narrow wraps its text, not the word. */
+#system button {
+    flex-shrink: 0;
+    margin-left: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}

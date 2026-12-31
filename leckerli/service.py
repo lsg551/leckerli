@@ -4,19 +4,28 @@ Both files ship inside the package (``leckerli/data/``) with placeholders.
 They are rendered from the interpreter that is currently running, so the
 installed unit always points at the venv that contains leckerli -- no
 hardcoded paths.
+
+The journal of systemd is the log of the service; `Journal` reads it for
+the web page.
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 from pathlib import Path
+from typing import override
 
 import structlog
+
+from . import __version__
 
 log = structlog.get_logger(__name__)
 
@@ -173,6 +182,126 @@ def _keep_journal() -> None:
         # leaves out what the command would do; the journal is kept all the same.
         with contextlib.suppress(OSError):
             subprocess.run(command, capture_output=True, check=False)
+
+
+class Journal:
+    """The log of the service, as the journal of systemd keeps it.
+
+    Only a server that systemd started writes to the journal. Started by
+    hand, the log goes to the terminal.
+    """
+
+    def __init__(self, unit: str = UNIT_NAME) -> None:
+        """Take the unit whose log is read, which is the service."""
+        self.unit = unit
+
+    def read(self, days: int | None = None) -> bytes:
+        """Give the lines of the journal of the unit, the oldest first.
+
+        The lines of systemd about the unit are in them as well, such as the
+        restart after a watchdog timeout. The time of each line is in UTC.
+
+        Args:
+            days: How many days back the log goes, or None for all of it.
+
+        Returns:
+            The output of `journalctl`, as a file to download.
+
+        Raises:
+            OSError: When `journalctl` is missing or cannot run.
+            RuntimeError: When `journalctl` reports an error.
+        """
+        since = () if days is None else (f"--since={days} days ago",)
+        result = subprocess.run(
+            (
+                "journalctl",
+                f"--unit={self.unit}",
+                *since,
+                "--no-pager",
+                "--output=short-iso",
+                "--utc",
+            ),
+            capture_output=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            reason = result.stderr.decode(errors="replace").strip()
+            raise RuntimeError(reason or f"journalctl exited with status {result.returncode}")
+        return result.stdout
+
+
+# The lines of the sample of `MockJournal`: how many days ago a line lies, the
+# logger that wrote it ("systemd" for a line of systemd), the event and the
+# rest of its fields. Three days ago the service started and the camera ran;
+# an hour ago a viewer was there while a dispense was recorded.
+_SAMPLE: tuple[tuple[float, str, str, dict[str, object]], ...] = (
+    (3, "systemd", "Started leckerli.service.", {}),
+    (3, "cli", "starting leckerli", {"version": __version__, "camera": True, "mock_servo": False}),
+    (3, "lib.camera", "camera started", {}),
+    (
+        3,
+        "watchdog",
+        "memory peak",
+        {"rss_mb": 85, "cgroup_mb": 121, "anon_mb": 74, "available_mb": 310, "cgroup_peak_mb": 121},
+    ),
+    (3, "server.stream", "camera idle, stopping stream", {}),
+    (3, "lib.camera", "camera stopped", {}),
+    (0.06, "server.api", "video client connected", {"client": "phone:53124"}),
+    (
+        0.05,
+        "server.recorder",
+        "recording started",
+        {
+            "kind": "dispense",
+            "path": "/var/lib/leckerli/recordings/leckerli-0.1.0-20261228-130500-000000.mp4.part",
+        },
+    ),
+    (0.05, "server.api", "dispensed a treat", {}),
+    (
+        0.02,
+        "server.api",
+        "video client disconnected",
+        {"client": "phone:53124", "frames": 412, "seconds": 82.4},
+    ),
+)
+
+
+def _sample_line(at: datetime, logger: str, event: str, fields: dict[str, object]) -> str:
+    """Give one line of the sample of `MockJournal`, as `journalctl` prints it."""
+    stamp = f"{at:%Y-%m-%dT%H:%M:%S}+00:00"
+    if logger == "systemd":
+        return f"{stamp} {socket.gethostname()} systemd[1]: {event}\n"
+    record = {
+        "event": event,
+        "level": "info",
+        "logger": f"leckerli.{logger}",
+        "timestamp": f"{at:%Y-%m-%dT%H:%M:%S}Z",
+        **fields,
+    }
+    process = f"leckerli[{os.getpid()}]"
+    return f"{stamp} {socket.gethostname()} {process}: {json.dumps(record, sort_keys=True)}\n"
+
+
+class MockJournal(Journal):
+    """A journal for a computer without systemd: a few lines like those of a Pi.
+
+    So that the System page has a log to download where the server is started
+    by hand (`leckerli serve --mock-log`).
+    """
+
+    @override
+    def read(self, days: int | None = None) -> bytes:
+        """Give the lines of the sample, the oldest first.
+
+        Lines that lie further back than `days` are left out, as on a device.
+        """
+        now = datetime.now(UTC).replace(microsecond=0)
+        lines = [
+            _sample_line(now - timedelta(days=ago), logger, event, fields)
+            for ago, logger, event, fields in _SAMPLE
+            if days is None or ago <= days
+        ]
+        return "".join(lines).encode()
 
 
 def install() -> None:

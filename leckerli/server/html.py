@@ -175,6 +175,46 @@ def settings_actions(settings: Settings) -> str:
     )
 
 
+def logging_html(settings: Settings, *, download: bool) -> str:
+    """Build the group of the System page that sets the level of the log and downloads it.
+
+    The level is a setting. The script of the page saves it as soon as it is
+    chosen and says whether that worked (`system.html`). The download is a
+    form of its own: it sends a plain GET to `/api/log`, whose answer is a
+    download, so the page stays. The number of days is kept from 1 to 9999
+    by the browser and then by the server.
+
+    Args:
+        settings: The settings, which hold the level that is stored.
+        download: True when the log can be downloaded, which is the case only
+            for the service.
+
+    Returns:
+        An HTML fragment for the page.
+    """
+    levels = "".join(
+        f'<option value="{level}"{" selected" if level == settings.log_level else ""}>'
+        f"{html.escape(text)}</option>"
+        for level, text in CHOICES["log_level"][1].items()
+    )
+    return (
+        "<fieldset><legend>Logging</legend>"
+        '<p><label for="log-level">Log level</label>'
+        f'<select id="log-level">{levels}</select>'
+        '<output id="log-level-message" aria-live="polite"></output></p>'
+        + (
+            '<form id="log" action="/api/log" method="get">'
+            "<label>The log of"
+            ' <span>the last <input type="number" name="days" min="1" max="9999" value="14"'
+            " required> days</span></label>"
+            '<button type="submit">Download</button></form>'
+            if download
+            else ""
+        )
+        + "</fieldset>"
+    )
+
+
 def failure_html(what: str, error: Exception) -> str:
     """Build the HTML that tells the page that something failed.
 

@@ -72,10 +72,17 @@ def _gather_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="read an MJPEG stream from stdin (debugging)",
     )
-    parser.add_argument(
+    mocks = parser.add_argument_group("mock", "mock components for development")
+    mocks.add_argument(
         "--mock-servo",
         action="store_true",
-        help="dispense with a servo that is not there: it turns in the log only (development)",
+        help="dispense with a servo that is not there: it turns in the log only",
+    )
+    mocks.add_argument(
+        "--mock-log",
+        action="store_true",
+        help="the log of the service is a sample, so that the System page has something"
+        " to download",
     )
     parser.add_argument(
         "--config",
@@ -218,7 +225,7 @@ def _build_frame_source(args: argparse.Namespace) -> FrameSource | None:
     return source
 
 
-def _cmd_serve(args: argparse.Namespace) -> None:
+def _cmd_serve(args: argparse.Namespace, keep_level: str | None = None) -> None:
     if args.mock_servo:
         # The tests replace the servo the same way.
         motor.Servo = motor.MockServo
@@ -234,6 +241,15 @@ def _cmd_serve(args: argparse.Namespace) -> None:
 
     frame_source = _build_frame_source(args)
 
+    # systemd sets INVOCATION_ID for a service. Only then does the log go to
+    # the journal; started by hand, it goes to the terminal, and the sample
+    # stands in when it is asked for.
+    journal: service.Journal | None = None
+    if "INVOCATION_ID" in os.environ:
+        journal = service.Journal()
+    elif args.mock_log:
+        journal = service.MockJournal()
+
     server = create_server(
         args.addr,
         args.port,
@@ -243,7 +259,13 @@ def _cmd_serve(args: argparse.Namespace) -> None:
         settings=SettingsStore(args.config),
         recordings_dir=args.recordings_dir,
         activity=Activity(args.data_dir / "activity.jsonl"),
+        journal=journal,
     )
+    # The server applied the level that is stored. One that was given for
+    # this run is kept at the start; what the owner saves on the System page
+    # applies from then on.
+    if keep_level is not None:
+        log_config.set_level(keep_level)
 
     # systemd counts the service as started only now, and it starts the
     # service again when the pings of the thread stop.
@@ -274,6 +296,7 @@ def run(argv: list[str] | None = None) -> None:
             level=args.log_level,
             fmt=cast(log_config.LogFormat, args.log_format),
         )
-        _cmd_serve(args)
+        given = _flag_passed(argv, ("--log-level",)) or "LECKERLI_LOG_LEVEL" in os.environ
+        _cmd_serve(args, keep_level=args.log_level if given else None)
     else:
         service.dispatch(args.action)
