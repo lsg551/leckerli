@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import dataclasses
-import html
 import json
 import re
 import socket
@@ -21,20 +20,22 @@ import structlog
 
 from .. import __version__
 from .. import logging as log_config
-from ..activity import DISPENSE, Activity, shown_days
+from ..activity import DISPENSE, Activity
 from ..lib import motor
 from ..lib.camera import FrameSource, Picamera2Source, StdinMjpegSource
 from ..service import Journal
 from ..settings import Settings, SettingsStore
 from .html import (
-    REASON_TEXT,
-    activity_html,
-    failure_html,
-    logging_html,
-    recording_html,
-    recordings_html,
-    settings_actions,
-    settings_form,
+    ActivityView,
+    DispensedView,
+    FailureView,
+    RecordingsView,
+    RecordingView,
+    SettingsView,
+    SystemView,
+    TextView,
+    View,
+    render,
 )
 from .recorder import RECORDING_ID, Kind, Reason, Recorder
 from .stream import StreamError, StreamPublisher
@@ -113,12 +114,12 @@ class Handler(SimpleHTTPRequestHandler):
     def _send_html(self, fragment: str, status: int = 200) -> None:
         self._send(fragment.encode("utf-8"), "text/html; charset=utf-8", status)
 
-    def _answer(self, fragment: str, data: object, status: int = 200) -> None:
-        """Answer the page with an HTML fragment, or a program with JSON."""
+    def _answer(self, view: View, status: int = 200) -> None:
+        """Answer the page with the HTML of the view, or a program with its JSON."""
         if self._wants_html():
-            self._send_html(fragment, status)
+            self._send_html(render(view), status)
         else:
-            self._send_json(data, status)
+            self._send_json(view.data(), status)
 
     def _wants_html(self) -> bool:
         """Tell whether the client wants its answer as HTML for the page.
@@ -314,7 +315,7 @@ class Handler(SimpleHTTPRequestHandler):
         settings = self.app.settings.current
         # The recording starts before the servo, so that the clip holds the
         # dispense itself. It goes on after the answer, which tells the page so
-        # (`_recording_now`).
+        # (`_recording_view`).
         self.app.recorder.start(
             Kind.DISPENSE, settings.dispense_duration + settings.recording_after
         )
@@ -330,9 +331,7 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as error:
             log.error("dispense failed", error=str(error), exc_info=True)
             self._answer(
-                failure_html("Dispensing", error),
-                {"error": "dispense failed", "detail": str(error)},
-                status=500,
+                FailureView(code="dispense failed", what="Dispensing", error=error), status=500
             )
             return
 
@@ -344,24 +343,26 @@ class Handler(SimpleHTTPRequestHandler):
         # A recording that runs updates the label and the button on the page,
         # out of band; otherwise the answer is empty, which clears the message
         # of an earlier failure.
-        state = self._recording_now()[0] if self.app.recorder.kind is not None else ""
-        self._answer(state, {"status": "dispensed"})
+        recording = self._recording_view() if self.app.recorder.kind is not None else None
+        self._answer(DispensedView(recording))
 
-    def _recording_now(self) -> tuple[str, Reason | None, Reason | None]:
-        """Build the label and the button, and say what keeps a recording from starting.
+    def _recording_view(self, error: str | None = None) -> RecordingView:
+        """Build the state of a recording for an answer.
 
         Each reason is looked up once: every lookup adds up the size of the
         videos and asks the card for its free space.
-
-        Returns:
-            The HTML for the page, then why a recording by hand and why a
-            recording of a dispense cannot start; None when one can.
         """
         recorder = self.app.recorder
         manual = recorder.blocked_by(Kind.MANUAL)
         automatic = recorder.blocked_by(Kind.DISPENSE)
-        fragment = recording_html(recorder, manual=manual, expected=automatic is None)
-        return fragment, manual, automatic
+        return RecordingView(
+            kind=recorder.kind,
+            remaining=recorder.remaining(),
+            elapsed=recorder.elapsed,
+            manual=manual,
+            expected=automatic is None,
+            error=error,
+        )
 
     def _recording_answer(self, status: int = 200, error: str | None = None) -> None:
         """Answer the state of a recording.
@@ -375,18 +376,7 @@ class Handler(SimpleHTTPRequestHandler):
             error: Why the recording that was asked for did not start, if it
                 did not.
         """
-        recorder = self.app.recorder
-        fragment, manual, automatic = self._recording_now()
-        data: dict[str, object] = {
-            "recording": recorder.kind,
-            "remaining": round(recorder.remaining(), 1),
-            # A recording that runs keeps one by hand from starting as well.
-            "manual": manual is None and recorder.kind is None,
-            "automatic": automatic is None,
-        }
-        if error is not None:
-            data["error"] = error
-        self._answer(fragment, data, status=status)
+        self._answer(self._recording_view(error), status=status)
 
     def _recording_state(self) -> None:
         """Answer the state of a recording; see `_recording_answer`."""
@@ -425,13 +415,9 @@ class Handler(SimpleHTTPRequestHandler):
     def _list_recordings(self) -> None:
         """Answer the recordings and their status: the page for htmx, data for a program."""
         settings = self.app.settings.current
-        recordings = self.app.recorder.recordings()
-        used = sum(recording.size for recording in recordings)
-        limit = settings.recording_limit_mb * _MB
-        reasons = {
-            self.app.recorder.blocked_by(Kind.DISPENSE),
-            self.app.recorder.blocked_by(Kind.MANUAL),
-        }
+        recorder = self.app.recorder
+        recordings = recorder.recordings()
+        reasons = {recorder.blocked_by(Kind.DISPENSE), recorder.blocked_by(Kind.MANUAL)}
         # A camera that is missing is said on the settings page, next to its
         # settings; here only what stops a recording now.
         full = Reason.FULL in reasons
@@ -439,33 +425,13 @@ class Handler(SimpleHTTPRequestHandler):
         # Only when no recording can start at all does the page say so.
         off = not (settings.recording_auto or settings.recording_manual)
         self._answer(
-            recordings_html(
-                recordings,
-                'Recording is turned off. <a href="/settings">Turn it on in the settings</a>.'
-                if off
-                else "",
-                # A warning is marked with <strong>, as the HTML carries no classes.
-                f"<strong>{html.escape(REASON_TEXT[Reason.FULL])}</strong>" if full else "",
-                used,
-                limit,
-            ),
-            {
-                "recordings": [
-                    {
-                        "id": recording.id,
-                        "started": recording.started.isoformat(),
-                        "seconds": recording.seconds,
-                        "kind": recording.kind,
-                        "size": recording.size,
-                        "download": f"/api/recordings/file?id={recording.id}",
-                    }
-                    for recording in recordings
-                ],
-                "used": used,
-                "limit": limit,
-                "notes": ["Recording is turned off."] if off else [],
-                "warnings": [REASON_TEXT[Reason.FULL]] if full else [],
-            },
+            RecordingsView(
+                recordings=recordings,
+                used=sum(recording.size for recording in recordings),
+                limit=settings.recording_limit_mb * _MB,
+                turned_off=off,
+                full=full,
+            )
         )
 
     def _recording_file(self) -> None:
@@ -528,7 +494,7 @@ class Handler(SimpleHTTPRequestHandler):
         """Remove a recording and answer the list that is left."""
         identifier = self._recording_id()
         if identifier is None or not self.app.recorder.delete(identifier):
-            self._answer("No such recording", {"error": "unknown recording"}, status=404)
+            self._answer(TextView("No such recording", {"error": "unknown recording"}), status=404)
             return
         self._list_recordings()
 
@@ -548,23 +514,21 @@ class Handler(SimpleHTTPRequestHandler):
             return None
         return path
 
-    def _settings_html(self, swapped: bool = False) -> str:
-        """Build the form and the buttons of the bar for the page.
+    def _settings_view(self, *, saved: bool = False) -> SettingsView:
+        """Build the view of the settings for an answer.
 
         Args:
-            swapped: True for the answer to a save or a restore; see `settings_form`.
-
-        Returns:
-            An HTML fragment for the page.
+            saved: True for the answer to a save or a restore; see `SettingsView`.
         """
-        settings = self.app.settings.current
-        return settings_form(
-            settings, swapped=swapped, no_camera=not self.app.recorder.can_record
-        ) + settings_actions(settings)
+        return SettingsView(
+            settings=self.app.settings.current,
+            no_camera=not self.app.recorder.can_record,
+            saved=saved,
+        )
 
     def _get_settings(self) -> None:
         """Answer the settings: the form and the buttons for the page, JSON otherwise."""
-        self._answer(self._settings_html(), dataclasses.asdict(self.app.settings.current))
+        self._answer(self._settings_view())
 
     def _put_settings(self) -> None:
         """Change the settings from the request body and answer like `_get_settings`."""
@@ -595,25 +559,21 @@ class Handler(SimpleHTTPRequestHandler):
             changes: The settings to change; see `Settings.replace`.
         """
         try:
-            settings = self.app.settings.update(changes)
+            self.app.settings.update(changes)
         except ValueError as error:
             self._answer_invalid_settings(error)
             return
         except OSError as error:
             log.error("saving the settings failed", error=str(error), exc_info=True)
             self._answer(
-                failure_html("Saving the settings", error),
-                {"error": "settings not saved", "detail": str(error)},
+                FailureView(code="settings not saved", what="Saving the settings", error=error),
                 status=500,
             )
             return
 
         # The page also gets a fresh form and fresh buttons, which show what is
-        # stored. The page colours the message green because it is marked.
-        self._answer(
-            f"<p data-saved>Settings saved</p>{self._settings_html(swapped=True)}",
-            dataclasses.asdict(settings),
-        )
+        # stored, and the message says that they were saved.
+        self._answer(self._settings_view(saved=True))
 
     def _changes(self) -> dict[str, object]:
         """Read the settings to change from the body of the request.
@@ -643,9 +603,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _answer_invalid_settings(self, error: Exception) -> None:
         self._answer(
-            html.escape(str(error)),
-            {"error": "invalid settings", "detail": str(error)},
-            status=400,
+            TextView(str(error), {"error": "invalid settings", "detail": str(error)}), status=400
         )
 
     def _activity(self) -> None:
@@ -661,20 +619,11 @@ class Handler(SimpleHTTPRequestHandler):
             year = self._year()
         except ValueError as error:
             self._answer(
-                html.escape(str(error)), {"error": "invalid year", "detail": str(error)}, status=400
+                TextView(str(error), {"error": "invalid year", "detail": str(error)}), status=400
             )
             return
-        today = activity.today()
-        events = activity.counts(DISPENSE)
-        days = {day: events.get(day, 0) for day in shown_days(year, today)}
         self._answer(
-            activity_html(days, today=today, year=year, first=min(events) if events else None),
-            {
-                "total": sum(days.values()),
-                "all_time": sum(events.values()),
-                "today": events.get(today, 0),
-                "days": {day.isoformat(): count for day, count in days.items()},
-            },
+            ActivityView(events=activity.counts(DISPENSE), today=activity.today(), year=year)
         )
 
     def _year(self) -> int | None:
@@ -698,13 +647,13 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _version(self) -> None:
         """Answer the version of the installed package: text for the page, JSON otherwise."""
-        self._answer(html.escape(__version__), {"version": __version__})
+        self._answer(TextView(__version__, {"version": __version__}))
 
     def _system(self) -> None:
         """Answer what the System page shows: its groups for the page, data for a program."""
-        download = "/api/log" if self.app.journal is not None else None
-        group = logging_html(self.app.settings.current, download=download is not None)
-        self._answer(group, {"log": download})
+        self._answer(
+            SystemView(settings=self.app.settings.current, download=self.app.journal is not None)
+        )
 
     def _download_log(self) -> None:
         """Send the log of the service as a download, or answer why there is none.

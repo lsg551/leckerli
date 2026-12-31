@@ -1,18 +1,22 @@
-"""The HTML that the server sends to the pages.
+"""The views the server answers with, and the HTML it sends to the pages.
 
-There is no template engine, so every text is escaped by hand with
-`html.escape`. The HTML carries no classes: Tailwind reads only the pages, and
-the look of what the server sends is set in `styles/app.src.css`.
+Each endpoint builds one view, such as `RecordingView` or `SettingsView`:
+`render` turns it into the HTML for the page, and its `data()` into the JSON
+for a program. There is no template engine, so every text is escaped by hand
+with `html.escape`. The HTML carries no classes: Tailwind reads only the pages,
+and the look of what the server sends is set in `styles/app.src.css`.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import html
 import math
 import traceback
 from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 
+from ..activity import shown_days
 from ..settings import (
     CHOICES,
     DESCRIPTIONS,
@@ -22,7 +26,7 @@ from ..settings import (
     Settings,
     video_size_for,
 )
-from .recorder import Kind, Reason, Recorder, Recording
+from .recorder import Kind, Reason, Recording
 
 _MB = 1_000_000
 
@@ -39,6 +43,188 @@ KIND_TEXT = {Kind.DISPENSE: "auto", Kind.MANUAL: "manual"}
 # again whether the recording still runs, at most. A recording can end before
 # the time it was meant to run, so the label must not wait for all of it.
 _LABEL_POLL_SECONDS = 10
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RecordingView:
+    """The state of a recording, for the main page and for a program."""
+
+    kind: Kind | None
+    # The seconds until the recording ends by itself, and how long it has run.
+    remaining: float
+    elapsed: float | None
+    # Why a recording by hand cannot start now (`Recorder.blocked_by`), or None
+    # when it can.
+    manual: Reason | None
+    # True when a dispense from now on would be recorded.
+    expected: bool
+    # Why the recording that was asked for did not start, if it did not.
+    error: str | None = None
+
+    @property
+    def poll_delay(self) -> int:
+        """Seconds until the label of a running recording asks the server again."""
+        return min(_LABEL_POLL_SECONDS, max(1, math.ceil(self.remaining)))
+
+    def data(self) -> Mapping[str, object]:
+        """Give the JSON a program gets."""
+        return {
+            "recording": self.kind,
+            "remaining": round(self.remaining, 1),
+            # A recording that runs keeps one by hand from starting as well.
+            "manual": self.manual is None and self.kind is None,
+            "automatic": self.expected,
+            **({"error": self.error} if self.error is not None else {}),
+        }
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class DispensedView:
+    """A dispense that worked: its status for a program, and what it changes on the page."""
+
+    # The recording that runs now, or None when none does; the page then gets nothing,
+    # which clears the message of an earlier failure.
+    recording: RecordingView | None
+
+    def data(self) -> Mapping[str, object]:
+        """Give the JSON a program gets."""
+        return {"status": "dispensed"}
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RecordingsView:
+    """The recordings in the folder, and what the page and a program say about them."""
+
+    recordings: list[Recording]
+    # The bytes the recordings take, and the bytes the folder may take.
+    used: int
+    limit: int
+    # No recording can start because both switches are turned off.
+    turned_off: bool
+    # No recording can start because the folder holds all it may.
+    full: bool
+
+    def data(self) -> Mapping[str, object]:
+        """Give the JSON a program gets."""
+        return {
+            "recordings": [
+                {
+                    "id": recording.id,
+                    "started": recording.started.isoformat(),
+                    "seconds": recording.seconds,
+                    "kind": recording.kind,
+                    "size": recording.size,
+                    "download": f"/api/recordings/file?id={recording.id}",
+                }
+                for recording in self.recordings
+            ],
+            "used": self.used,
+            "limit": self.limit,
+            "notes": ["Recording is turned off."] if self.turned_off else [],
+            "warnings": [REASON_TEXT[Reason.FULL]] if self.full else [],
+        }
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class SettingsView:
+    """The settings: the form and the buttons for the page, the values for a program."""
+
+    settings: Settings
+    # True when the camera cannot record; the group of the recording settings
+    # then says so.
+    no_camera: bool
+    # True for the answer to a save or a restore: the form then takes the place
+    # of the old one on the page, and the message says that the settings were saved.
+    saved: bool = False
+
+    def data(self) -> Mapping[str, object]:
+        """Give the JSON a program gets."""
+        return dataclasses.asdict(self.settings)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ActivityView:
+    """The treats of the device: the graph for the page, the days for a program."""
+
+    # The treats on every day that had one.
+    events: Mapping[date, int]
+    today: date
+    # The calendar year shown, or None for the last year.
+    year: int | None
+
+    @property
+    def days(self) -> dict[date, int]:
+        """The treats on each day shown, the oldest first and without a gap between the days."""
+        return {day: self.events.get(day, 0) for day in shown_days(self.year, self.today)}
+
+    @property
+    def first(self) -> date | None:
+        """The first day a treat was dispensed on, or None when none was."""
+        return min(self.events) if self.events else None
+
+    def data(self) -> Mapping[str, object]:
+        """Give the JSON a program gets."""
+        days = self.days
+        return {
+            "total": sum(days.values()),
+            "all_time": sum(self.events.values()),
+            "today": self.events.get(self.today, 0),
+            "days": {day.isoformat(): count for day, count in days.items()},
+        }
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class SystemView:
+    """What the System page shows: its groups for the page, data for a program."""
+
+    settings: Settings
+    # True when the log can be downloaded, which is the case only for the service.
+    download: bool
+
+    def data(self) -> Mapping[str, object]:
+        """Give the JSON a program gets."""
+        return {"log": "/api/log" if self.download else None}
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class FailureView:
+    """Something that failed: the page gets the reason and the log, a program gets an error."""
+
+    # What a program gets as `error`, e.g. "dispense failed".
+    code: str
+    # What failed, e.g. "Dispensing"; the line of the page starts with it.
+    what: str
+    error: Exception
+
+    def data(self) -> Mapping[str, object]:
+        """Give the JSON a program gets."""
+        return {"error": self.code, "detail": str(self.error)}
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class TextView:
+    """A line of text for the page, and what a program gets instead."""
+
+    text: str
+    # What a program gets, by name.
+    fields: dict[str, object]
+
+    def data(self) -> Mapping[str, object]:
+        """Give the JSON a program gets."""
+        return self.fields
+
+
+# Everything an endpoint can answer with.
+type View = (
+    RecordingView
+    | DispensedView
+    | RecordingsView
+    | SettingsView
+    | ActivityView
+    | SystemView
+    | FailureView
+    | TextView
+)
 
 
 def setting_input(settings: Settings, name: str) -> str:
@@ -175,7 +361,15 @@ def settings_actions(settings: Settings) -> str:
     )
 
 
-def logging_html(settings: Settings, *, download: bool) -> str:
+def settings_html(view: SettingsView) -> str:
+    """Build the form and the buttons of the settings for the page, with the message of a save."""
+    # The page colours the message green because it is marked with data-saved.
+    message = "<p data-saved>Settings saved</p>" if view.saved else ""
+    form = settings_form(view.settings, swapped=view.saved, no_camera=view.no_camera)
+    return message + form + settings_actions(view.settings)
+
+
+def logging_html(view: SystemView) -> str:
     """Build the group of the System page that sets the level of the log and downloads it.
 
     The level is a setting. The script of the page saves it as soon as it is
@@ -183,17 +377,9 @@ def logging_html(settings: Settings, *, download: bool) -> str:
     form of its own: it sends a plain GET to `/api/log`, whose answer is a
     download, so the page stays. The number of days is kept from 1 to 9999
     by the browser and then by the server.
-
-    Args:
-        settings: The settings, which hold the level that is stored.
-        download: True when the log can be downloaded, which is the case only
-            for the service.
-
-    Returns:
-        An HTML fragment for the page.
     """
     levels = "".join(
-        f'<option value="{level}"{" selected" if level == settings.log_level else ""}>'
+        f'<option value="{level}"{" selected" if level == view.settings.log_level else ""}>'
         f"{html.escape(text)}</option>"
         for level, text in CHOICES["log_level"][1].items()
     )
@@ -208,27 +394,21 @@ def logging_html(settings: Settings, *, download: bool) -> str:
             ' <span>the last <input type="number" name="days" min="1" max="9999" value="14"'
             " required> days</span></label>"
             '<button type="submit">Download</button></form>'
-            if download
+            if view.download
             else ""
         )
         + "</fieldset>"
     )
 
 
-def failure_html(what: str, error: Exception) -> str:
+def failure_html(view: FailureView) -> str:
     """Build the HTML that tells the page that something failed.
 
     The page shows the reason when the error has one, and offers the traceback
     in a folded box. The log gets the full error as well.
-
-    Args:
-        what: What failed, e.g. "Dispensing".
-        error: The error that made it fail.
-
-    Returns:
-        An HTML fragment for the page.
     """
-    line = f"{what} failed"
+    error = view.error
+    line = f"{view.what} failed"
     text = str(error).strip()
     if text:
         line += f": {html.escape(text.splitlines()[0])}"
@@ -250,40 +430,30 @@ def icon(name: str) -> str:
     return f'<svg aria-hidden="true"><use href="/icons.svg#{name}"/></svg>'
 
 
-def recording_html(recorder: Recorder, *, manual: Reason | None, expected: bool) -> str:
+def recording_html(view: RecordingView) -> str:
     """Build the label and the button of a recording for the main page.
 
     Both are swapped in outside the target (`hx-swap-oob`), so that every
     answer about a recording updates them, whichever element asked for it.
     The label of a running recording asks the page to look again after
-    `_LABEL_POLL_SECONDS` at the most, because a recording can end earlier
-    than planned, and it carries the seconds it has run (`data-elapsed`),
-    from which the page counts on. The button of a recording by hand stays
-    after its switch is turned off, so that the recording can always end.
-
-    Args:
-        recorder: The recorder whose state to show.
-        manual: Why a recording by hand cannot start now (`Recorder.blocked_by`),
-            or None when it can.
-        expected: True when a dispense from now on would be recorded.
-
-    Returns:
-        An HTML fragment for the page.
+    `view.poll_delay` seconds, because a recording can end earlier than
+    planned, and it carries the seconds it has run (`data-elapsed`), from
+    which the page counts on. The button of a recording by hand stays after
+    its switch is turned off, so that the recording can always end.
     """
-    kind = recorder.kind
+    kind = view.kind
     label = '<span id="recording" hx-swap-oob="true"'
-    if expected:
+    if view.expected:
         label += " data-expected"
     clock = ""
     if kind is not None:
-        delay = min(_LABEL_POLL_SECONDS, max(1, math.ceil(recorder.remaining())))
         # How long the recording has run at this moment. The recording may
         # just have ended since its kind was read: then this says nothing.
-        elapsed = recorder.elapsed
+        elapsed = view.elapsed
         seconds = int(elapsed) if elapsed is not None else 0
         label += (
             f' data-recording data-elapsed="{seconds}"'
-            f' hx-get="/api/recording" hx-trigger="load delay:{delay}s"'
+            f' hx-get="/api/recording" hx-trigger="load delay:{view.poll_delay}s"'
             ' hx-swap="none"'
         )
         clock = f' <span id="recording-time">{seconds // 60}:{seconds % 60:02d}</span>'
@@ -299,13 +469,13 @@ def recording_html(recorder: Recorder, *, manual: Reason | None, expected: bool)
             ' title="Stop the recording" aria-label="Stop the recording"'
         )
         icon_name = "stop"
-    elif manual == Reason.TURNED_OFF:
+    elif view.manual == Reason.TURNED_OFF:
         # Turned off in the settings: no button at all.
         button += " hidden"
     elif kind is not None:
         button += ' disabled title="A dispense is being recorded"'
-    elif manual is not None:
-        button += f' disabled title="{html.escape(REASON_TEXT[manual])}"'
+    elif view.manual is not None:
+        button += f' disabled title="{html.escape(REASON_TEXT[view.manual])}"'
     else:
         button += (
             ' hx-post="/api/recording" hx-swap="none" title="Start a recording"'
@@ -314,35 +484,34 @@ def recording_html(recorder: Recorder, *, manual: Reason | None, expected: bool)
     return f"{label}{button}>{icon(icon_name)}</button>"
 
 
-def recordings_html(
-    recordings: list[Recording], note: str, warning: str, used: int, limit: int
-) -> str:
-    """Build what the recordings page shows: its count, a note and the boxes.
+def recordings_html(view: RecordingsView) -> str:
+    """Build what the recordings page shows: its count, a note, a warning and the boxes.
 
     The count (the number of videos against the limit) goes into the heading
     of the page, outside the list, so it is swapped in by its id. What is left
     is a line with the note and the warning, and the boxes.
-
-    Args:
-        recordings: The recordings, the newest first.
-        note: What the owner should know, as HTML, or "" for nothing, e.g.
-            that recording is turned off.
-        warning: What stops a recording, as HTML, or "" for nothing, e.g.
-            that the folder is full.
-        used: The bytes the recordings take.
-        limit: The bytes the folder may take.
-
-    Returns:
-        An HTML fragment for the page.
     """
+    recordings = view.recordings
     number = len(recordings)
-    percent = min(100, round(used / limit * 100))
+    percent = min(100, round(view.used / view.limit * 100))
     videos = "video" if number == 1 else "videos"
     summary = (
         f'<span id="recordings-summary" hx-swap-oob="true">'
-        f"{number} {videos} · {used / _MB:.0f}/{limit // _MB} MB ({percent}%)</span>"
+        f"{number} {videos} · {view.used / _MB:.0f}/{view.limit // _MB} MB ({percent}%)</span>"
     )
-    status = f'<p id="recordings-status">{note}{warning}</p>' if note or warning else ""
+    # A warning is marked with <strong>, as the HTML carries no classes.
+    status = (
+        '<p id="recordings-status">'
+        + (
+            'Recording is turned off. <a href="/settings">Turn it on in the settings</a>.'
+            if view.turned_off
+            else ""
+        )
+        + (f"<strong>{html.escape(REASON_TEXT[Reason.FULL])}</strong>" if view.full else "")
+        + "</p>"
+        if view.turned_off or view.full
+        else ""
+    )
     boxes = "".join(
         f'<li><video controls preload="none" src="/api/recordings/file?id={recording.id}"'
         + (f' poster="/api/recordings/poster?id={recording.id}"' if recording.has_poster else "")
@@ -401,22 +570,15 @@ def _quartiles(counts: list[int]) -> list[int]:
     return [ordered[max(0, len(ordered) * quarter // 4 - 1)] for quarter in (1, 2, 3)]
 
 
-def _ordinal(number: int) -> str:
-    """Give a day of a month with the ending that follows it in a date.
-
-    Args:
-        number: The day of a month.
-
-    Returns:
-        The number with its ending: 1st, 2nd, 3rd, 4th, 21st, 22nd, 23rd.
-    """
+def ordinal(number: int) -> str:
+    """Give a day of a month with the ending that follows it in a date: 1st, 2nd, 3rd, 21st."""
     if 10 <= number % 100 <= 20:
         return f"{number}th"
     ending = {1: "st", 2: "nd", 3: "rd"}.get(number % 10, "th")
     return f"{number}{ending}"
 
 
-def _month_names(days: Sequence[date]) -> list[date]:
+def month_anchors(days: Sequence[date]) -> list[date]:
     """Give the day that names each month in the graph.
 
     A month is named at its first day when that is a Monday, a Tuesday or a
@@ -426,14 +588,9 @@ def _month_names(days: Sequence[date]) -> list[date]:
     before. The month the range starts in is cut; it is named at the first
     day shown, unless the next name would stand over the same week or the
     one next to it, as happens to the last days of December next to the first
-    week of January.
-
-    Args:
-        days: The days shown, the oldest first and without a gap.
-
-    Returns:
-        The day that names each month, the oldest first. A month whose day
-        lies outside the days shown is not named.
+    week of January. A month whose day lies outside the days shown is not
+    named, and so is one whose name would stand over the same week as the
+    next.
     """
     anchors: list[date] = []
     for day in days:
@@ -458,9 +615,20 @@ def _month_names(days: Sequence[date]) -> list[date]:
     ]
 
 
-def activity_html(
-    days: Mapping[date, int], *, today: date, year: int | None, first: date | None
-) -> str:
+def levels(days: Mapping[date, int]) -> dict[date, int]:
+    """Give the colour level of each day, from 0 (no treat) to 4, as GitHub colours its graph.
+
+    The days with treats are split into four groups of equal size, and a day
+    is darker than the days below each border its count is above.
+    """
+    thresholds = _quartiles([count for count in days.values() if count])
+    return {
+        day: 1 + sum(count > threshold for threshold in thresholds) if count else 0
+        for day, count in days.items()
+    }
+
+
+def activity_html(view: ActivityView) -> str:
     """Build what the activity page shows: one square per day, coloured by its treats.
 
     The squares are grouped in weeks from Monday to Sunday, the oldest week
@@ -470,25 +638,13 @@ def activity_html(
     and shows what a square says when it is pointed at (`data-tip`). Each
     square says its day and its treats as its accessible name (`aria-label`)
     for a screen reader.
-
-    Args:
-        days: The treats on each day shown, the oldest first and without a
-            gap between the days.
-        today: The day the device is in.
-        year: The calendar year shown, or None for the last year.
-        first: The first day a treat was dispensed on, or None when none was.
-
-    Returns:
-        An HTML fragment for the page.
     """
-    thresholds = _quartiles([count for count in days.values() if count])
-
-    def level(count: int) -> int:
-        return 1 + sum(count > limit for limit in thresholds) if count else 0
-
+    days = view.days
+    level = levels(days)
+    today, year, first = view.today, view.year, view.first
     newest = list(days)[-1]
     # The day that names a month carries data-month, for the script of the page.
-    names = _month_names(list(days))
+    names = month_anchors(list(days))
     weeks: list[list[str]] = []
     months = [
         f'<span data-month="{day:%Y-%m}">{_MONTHS[day.month - 1][:3]}</span>' for day in names
@@ -501,10 +657,10 @@ def activity_html(
         treats = "no treats" if count == 0 else f"{count} treat" + ("" if count == 1 else "s")
         month = f' data-month="{day:%Y-%m}"' if day in names else ""
         weeks[-1].append(
-            f'<div role="gridcell" data-date="{day.isoformat()}" data-level="{level(count)}"'
+            f'<div role="gridcell" data-date="{day.isoformat()}" data-level="{level[day]}"'
             f' data-weekday="{day.isoweekday()}"{month}'
             f' tabindex="{0 if day == newest else -1}"'
-            f' data-tip="{treats.capitalize()} on {_MONTHS[day.month - 1]} {_ordinal(day.day)}"'
+            f' data-tip="{treats.capitalize()} on {_MONTHS[day.month - 1]} {ordinal(day.day)}"'
             f' aria-label="{treats.capitalize()} on {_WEEKDAYS[day.weekday()]},'
             f' {day.day} {_MONTHS[day.month - 1]} {day.year}"></div>'
         )
@@ -534,3 +690,24 @@ def activity_html(
         + "".join(options)
         + "</select>"
     )
+
+
+def render(view: View) -> str:
+    """Build the HTML of a view for the page; a program gets `view.data()` instead."""
+    match view:
+        case RecordingView():
+            return recording_html(view)
+        case DispensedView():
+            return recording_html(view.recording) if view.recording is not None else ""
+        case RecordingsView():
+            return recordings_html(view)
+        case SettingsView():
+            return settings_html(view)
+        case ActivityView():
+            return activity_html(view)
+        case SystemView():
+            return logging_html(view)
+        case FailureView():
+            return failure_html(view)
+        case TextView():
+            return html.escape(view.text)
