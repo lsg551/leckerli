@@ -13,7 +13,8 @@ import dataclasses
 import json
 import time
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -76,9 +77,27 @@ def page(origin: str) -> Iterator[Any]:
             pytest.skip(f"no browser for Playwright: {error}")
         page = browser.new_page()
         page.route("**/video*", lambda route: route.abort())
+        # htmx sets up the content it swapped in during a later step, and
+        # ignores a click or a change before that. The page says on the
+        # console when it has done so; `wait_for_htmx` waits for that.
+        page.add_init_script(
+            "document.addEventListener('htmx:afterSettle',"
+            " () => console.debug('htmx:afterSettle'));"
+        )
         page.goto(origin)
         yield page
         browser.close()
+
+
+@contextmanager
+def wait_for_htmx(page: Any) -> Generator[None]:
+    """Wait, after the block, until htmx has set up what an answer swapped in.
+
+    The block is what brings the content to the page: opening a page, or a
+    click that asks for an answer.
+    """
+    with page.expect_console_message(lambda message: message.text == "htmx:afterSettle"):
+        yield
 
 
 def open_from_menu(page: Any, path: str) -> None:
@@ -556,7 +575,8 @@ def test_the_graph_is_turned_on_a_phone(page: Any, origin: str) -> None:
 
 def test_a_year_chosen_in_the_dropdown_is_kept_in_the_address(page: Any, origin: str) -> None:
     last_app().activity.record(DISPENSE, at=datetime(2025, 6, 1, 12, tzinfo=UTC))
-    page.goto(f"{origin}/activity")
+    with wait_for_htmx(page):
+        page.goto(f"{origin}/activity")
     summary = page.locator("#activity-summary")
     # The treat of June 2025 lies before the last year.
     expect(summary).to_have_text("0 treats in the last year")
@@ -611,7 +631,8 @@ def test_restore_defaults_asks_before_it_replaces_the_stored_values(
         "request",
         lambda request: deletes.append(request.url) if request.method == "DELETE" else None,
     )
-    open_from_menu(page, "/settings")
+    with wait_for_htmx(page):
+        open_from_menu(page, "/settings")
     restore = page.locator("#restore-defaults")
     quality = page.locator('input[name="jpeg_quality"]')
     # The settings of the test are not the defaults. The answer yes stores
@@ -624,7 +645,8 @@ def test_restore_defaults_asks_before_it_replaces_the_stored_values(
     expect(restore).to_be_disabled()
 
     quality.fill("80")
-    page.click("#save")
+    with wait_for_htmx(page):
+        page.click("#save")
     expect(page.locator("#settings-message")).to_have_text("Settings saved")
     expect(restore).to_be_enabled()
 
@@ -658,8 +680,10 @@ def test_the_record_button_hides_when_recordings_by_hand_are_turned_off(
     # Turned off while a recording runs, the button stays, so that the
     # recording can still be ended from the page.
     change_settings(origin, recording_manual=True)
-    page.reload()
-    page.click("#record")
+    with wait_for_htmx(page):
+        page.reload()
+    with wait_for_htmx(page):
+        page.click("#record")
     expect(page.locator("#recording")).to_be_visible()
     change_settings(origin, recording_manual=False)
     page.click("#record")

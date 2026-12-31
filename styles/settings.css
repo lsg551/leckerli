@@ -33,7 +33,7 @@
 }
 
 /* The "i" after the title of a group opens the box that says what the group
-   is for (see leckerli/server/html.py). The popover of the browser opens and
+   is for (see leckerli/server/templates/settings.html). The popover of the browser opens and
    closes it on a click or a tap, the script of the page on hover; the cursor
    over the "i" is a question mark. The icon stays light until it is pointed
    at or reached with the keyboard, and it is smaller where there is room to

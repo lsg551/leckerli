@@ -252,6 +252,7 @@ name = "leckerli"
 source = { editable = "." }
 dependencies = [
     { name = "gpiozero" },
+    { name = "jinja2" },
     { name = "structlog" },
 ]
 
@@ -270,6 +271,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "gpiozero", specifier = ">=2.0.1" },
+    { name = "jinja2", specifier = ">=3.1" },
     { name = "structlog", specifier = ">=24.1.0" },
 ]
 

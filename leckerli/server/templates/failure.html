@@ -1,0 +1,3 @@
+{#- The line of a failure. The page shows the reason when the error has one, and
+    offers the traceback in a folded box. The log gets the full error as well. -#}
+{{ view.what }} failed{% if view.reason %}: {{ view.reason }}{% endif %}<details><summary>Show the log</summary><pre>{{ view.log }}</pre></details>

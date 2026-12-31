@@ -1,0 +1,30 @@
+{#- What the recordings page shows. The count (the number of videos against the
+    limit) goes into the heading of the page, outside the list, so it is swapped
+    in by its id. What is left is a line with the note and the warning, and the
+    boxes, one per recording, the newest first.
+
+    When no recording can start at all because both switches are turned off, the
+    page says so and shows the way to the settings; when the folder holds all it
+    may, it warns. A warning is marked with <strong>, as the HTML carries no
+    classes. Nothing may stand between the words and the link of the note: they
+    are laid out in one line.
+
+    htmx asks before it deletes a recording, and puts the list that is left in
+    place of this one. -#}
+{% from "icons.html" import icon %}
+{% set number = view.recordings | length %}
+<span id="recordings-summary" hx-swap-oob="true">{{ number }} {{ "video" if number == 1 else "videos" }} · {{ "%.0f"|format(view.used_mb) }}/{{ view.limit_mb }} MB ({{ view.percent }}%)</span>
+{% if view.turned_off or view.full %}
+<p id="recordings-status">{% if view.turned_off %}Recording is turned off. <a href="/settings">Turn it on in the settings</a>.{% endif %}{% if view.full %}<strong>{{ reason_text[Reason.FULL] }}</strong>{% endif %}</p>
+{% endif %}
+{% if view.recordings %}
+<ul>
+{% for recording in view.recordings %}
+<li><video controls preload="none" src="/api/recordings/file?id={{ recording.id }}"{% if recording.has_poster %} poster="/api/recordings/poster?id={{ recording.id }}"{% endif %}></video>
+<p><time datetime="{{ recording.started.isoformat() }}">{{ recording.started.strftime("%Y-%m-%d %H:%M") }} UTC</time><br>{{ "%.1f"|format(recording.seconds) }}s · {{ "%.1f"|format(recording.size / MB) }} MB · {{ kind_text[recording.kind] }}</p>
+<p><a href="/api/recordings/file?id={{ recording.id }}" download="{{ recording.id }}.mp4" title="Download" aria-label="Download">{{ icon("download") }}</a><button hx-delete="/api/recordings?id={{ recording.id }}" hx-confirm="Delete this recording?" hx-target="#recordings" title="Delete" aria-label="Delete">{{ icon("delete") }}</button></p></li>
+{% endfor %}
+</ul>
+{%- else %}
+<p>No recordings yet.</p>
+{%- endif %}

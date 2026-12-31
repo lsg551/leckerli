@@ -1,0 +1,6 @@
+{#- The answer to a dispense that worked. The page says nothing about it: its
+    button said "Dispensing…" while it ran. A recording that runs updates the
+    label and the button on the page out of band (see recording.html);
+    otherwise the page gets nothing, which clears the message of an earlier
+    failure. -#}
+{% if view.recording is not none %}{% with view = view.recording %}{% include "recording.html" %}{% endwith %}{% endif %}

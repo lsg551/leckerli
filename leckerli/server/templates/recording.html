@@ -1,0 +1,21 @@
+{#- The label and the button of a recording for the main page. Both are swapped in
+    outside the target (hx-swap-oob), so that every answer about a recording
+    updates them, whichever element asked for it.
+
+    The label of a running recording asks the page to look again after
+    `poll_delay` seconds, because a recording can end earlier than planned, and
+    it carries the seconds it has run (data-elapsed), from which the page counts
+    on. The recording may just have ended since its kind was read: then the
+    number says nothing.
+
+    The button of a recording by hand stops it, also when its switch was turned
+    off since: the recording must always be able to end. With the switch off and
+    no recording running there is no button at all; while a dispense is being
+    recorded, the button is disabled; when no recording can start for another
+    reason, the button is disabled and says why.
+
+    Nothing may stand between the label and the button: they go to two places
+    of the page. -#}
+{% from "icons.html" import icon %}
+{% set icon_name = "stop" if view.kind == Kind.MANUAL else "camera" %}
+<span id="recording" hx-swap-oob="true"{% if view.expected %} data-expected{% endif %}{% if view.kind is not none %} data-recording data-elapsed="{{ view.seconds }}" hx-get="/api/recording" hx-trigger="load delay:{{ view.poll_delay }}s" hx-swap="none"{% endif %}>recording{% if view.kind is not none %} <span id="recording-time">{{ view.seconds // 60 }}:{{ "%02d"|format(view.seconds % 60) }}</span>{% endif %}</span>{#- -#}<button id="record" type="button" hx-swap-oob="true"{% if view.kind == Kind.MANUAL %} data-recording hx-delete="/api/recording" hx-swap="none" title="Stop the recording" aria-label="Stop the recording"{% elif view.manual == Reason.TURNED_OFF %} hidden{% elif view.kind is not none %} disabled title="A dispense is being recorded"{% elif view.manual is not none %} disabled title="{{ reason_text[view.manual] }}"{% else %} hx-post="/api/recording" hx-swap="none" title="Start a recording" aria-label="Start a recording"{% endif %}>{{ icon(icon_name) }}</button>

@@ -1,0 +1,14 @@
+{#- The group of the System page that sets the level of the log and downloads it.
+
+    The level is a setting. The script of the page saves it as soon as it is
+    chosen and says whether that worked (www/system.html). The download is a form
+    of its own: it sends a plain GET to /api/log, whose answer is a download, so
+    the page stays. The number of days is kept from 1 to 9999 by the browser and
+    then by the server. The form is sent only for the installed service, whose
+    log can be downloaded. -#}
+<fieldset><legend>Logging</legend>
+<p><label for="log-level">Log level</label><select id="log-level">{% for level, text in choices["log_level"][1].items() %}<option value="{{ level }}"{% if level == view.settings.log_level %} selected{% endif %}>{{ text }}</option>{% endfor %}</select><output id="log-level-message" aria-live="polite"></output></p>
+{%- if view.download %}
+<form id="log" action="/api/log" method="get"><label>The log of <span>the last <input type="number" name="days" min="1" max="9999" value="14" required> days</span></label><button type="submit">Download</button></form>
+{%- endif -%}
+</fieldset>

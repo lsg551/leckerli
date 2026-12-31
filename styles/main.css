@@ -26,7 +26,7 @@ body:has(#dispense-button.htmx-request) #message {
 }
 
 /* The label of a recording below the picture of the main page, which the
-   server sends (see recording_html in leckerli/server/html.py). Its dot is
+   server sends (see leckerli/server/templates/recording.html). Its dot is
    drawn here and is the only part that blinks, so that the word and the time
    stay to be read. The rule for [data-expected] shows the label of a dispense
    at once, while the Dispense button is still busy. */

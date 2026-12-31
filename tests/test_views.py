@@ -3,8 +3,17 @@ from typing import cast
 
 import pytest
 
-from leckerli.server.html import ActivityView, RecordingView, levels, month_anchors, ordinal
-from leckerli.server.recorder import Kind
+from leckerli.server.recorder import Kind, Reason
+from leckerli.server.views import (
+    ActivityView,
+    FailureView,
+    RecordingsView,
+    RecordingView,
+    levels,
+    month_anchors,
+    ordinal,
+    render,
+)
 
 
 def days(first: date, count: int) -> list[date]:
@@ -128,3 +137,80 @@ def test_a_program_gets_the_treats_of_the_days_shown_and_of_today_whatever_year(
     assert (data["total"], data["all_time"], data["today"]) == (1, 6, 2)
     shown = cast("dict[str, int]", data["days"])
     assert (len(shown), shown["2025-06-01"]) == (365, 1)
+
+
+@pytest.mark.parametrize(
+    ("used", "percent"),
+    [
+        (0, 0),
+        (499_999, 50),
+        (300_000, 30),
+        # Never more than the whole limit.
+        (2_000_000, 100),
+    ],
+)
+def test_the_share_of_the_limit_in_use_is_rounded_and_never_above_100(used, percent) -> None:
+    view = RecordingsView(recordings=[], used=used, limit=1_000_000, turned_off=False, full=False)
+
+    assert view.percent == percent
+
+
+def test_the_years_to_choose_from_run_from_today_back_to_the_first_treat() -> None:
+    today = date(2026, 12, 31)
+
+    def years(events: dict[date, int]) -> list[int]:
+        return list(ActivityView(events=events, today=today, year=None).years)
+
+    # Without a treat there is no year to choose from.
+    assert years({}) == []
+    assert years({today: 1}) == [2026]
+    assert years({date(2025, 6, 1): 1}) == [2026, 2025]
+    assert years({date(2024, 12, 31): 1, date(2026, 1, 1): 1}) == [2026, 2025, 2024]
+
+
+def test_the_squares_are_grouped_in_weeks_from_monday_on() -> None:
+    today = date(2025, 12, 31)
+    view = ActivityView(events={}, today=today, year=2025)
+
+    weeks = view.weeks
+    # 2025 starts on a Wednesday, so the first week is cut: three days of it
+    # are shown. The last week holds Monday to Wednesday.
+    assert (len(weeks), len(weeks[0]), len(weeks[-1])) == (53, 5, 3)
+    assert [day for day, _ in weeks[1]] == days(date(2025, 1, 6), 7)
+    # The oldest day comes first, the newest is the stop of the Tab key.
+    assert weeks[0][0][0] == date(2025, 1, 1)
+    assert view.newest == today
+    assert ActivityView(events={}, today=today, year=None).newest == today
+    # A year that has not begun shows no day, so nothing is the stop of the Tab key.
+    assert ActivityView(events={}, today=today, year=today.year + 1).newest is None
+
+
+def test_a_failure_shows_the_first_line_of_its_reason_and_the_whole_log() -> None:
+    error = RuntimeError("pwm is not enabled\ncheck the cable")
+    view = FailureView(code="dispense failed", what="Dispensing", error=error)
+
+    # The reason is the first line; the log holds the whole text.
+    assert view.reason == "pwm is not enabled"
+    assert "RuntimeError: pwm is not enabled\ncheck the cable\n" in view.log
+
+    # An error that says nothing has no reason, but still a log.
+    view = FailureView(code="dispense failed", what="Dispensing", error=RuntimeError())
+
+    assert (view.reason, view.log) == ("", "RuntimeError\n")
+
+
+@pytest.mark.parametrize(
+    ("kind", "manual", "title"),
+    [
+        (None, Reason.NO_CAMERA, "No camera connected"),
+        (None, Reason.FULL, "The folder is full: delete recordings to record new ones."),
+        (Kind.DISPENSE, None, "A dispense is being recorded"),
+    ],
+    ids=["no camera", "full folder", "a dispense is being recorded"],
+)
+def test_the_record_button_is_disabled_and_says_why_it_cannot_start(kind, manual, title) -> None:
+    # No test through the server reaches these states: its camera is always
+    # there and its folder never full. The template must still render them.
+    view = RecordingView(kind=kind, remaining=60.0, elapsed=None, manual=manual, expected=False)
+
+    assert f'disabled title="{title}">' in render(view)

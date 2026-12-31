@@ -1,0 +1,61 @@
+{#- The form that shows the settings and saves them, in groups, and the buttons
+    of the bar at the bottom of the settings page.
+
+    Each input carries the limits that `Settings` checks, so that the browser can
+    point out a wrong value too. A setting that is switched on or off gets a box
+    to tick, and one with a fixed set of values gets a select. The width of the
+    live picture is the setting; the height follows the recording resolution, so
+    the page shows the size that goes with it. The page says which bitrate fits
+    the resolution and the frame rate; it does not change the field, because the
+    bitrate is the owner's choice.
+
+    The title of each group has an "i" that opens what the group is for
+    (`DESCRIPTIONS`). The popover of the browser opens and closes that box, so
+    the page needs no script for it. A camera that is missing is said next to the
+    switches that need it.
+
+    For the answer to a save or a restore (`view.saved`), the form takes the
+    place of the old one on the page (hx-swap-oob), so that the page shows what
+    is stored, and the message says that the settings were saved; the page
+    colours it green because it is marked with data-saved.
+
+    The row of the buttons always goes to the bar, which is never the main
+    content of an answer, so it always carries hx-swap-oob. Restore defaults
+    sends no values, because the server owns the defaults. It is disabled while
+    the defaults are set, because there is nothing to restore. htmx asks before
+    it sends, because the owner's own values are lost. Save stands outside the
+    form and sends it anyway (`form`), so that it is always in reach. It is
+    disabled: the script of the settings page enables it when an input differs
+    from the stored value, so that an unchanged form is not sent.
+
+    Nothing may stand between the message, the form and the row of buttons: they
+    go to three places of the page, and the buttons sit in one line. -#}
+{% from "icons.html" import icon %}
+{% macro setting_input(name, values) %}
+{% if name in toggles %}
+<label>{{ toggles[name] }}<input type="checkbox" name="{{ name }}"{% if values[name] %} checked{% endif %}></label>
+{% elif name == "video_width" %}
+<label>{{ choices[name][0] }}<select name="{{ name }}" data-default="{{ values[name] }}">{% for width in choices[name][1] %}<option value="{{ width }}"{% if width == values[name] %} selected{% endif %}>{{ width }} x {{ video_size_for(width | int, values["recording_resolution"])[1] }}</option>{% endfor %}</select></label>
+{% elif name in choices %}
+<label>{{ choices[name][0] }}<select name="{{ name }}" data-default="{{ values[name] }}">{% for value, text in choices[name][1].items() %}<option value="{{ value }}"{% if value == values[name] %} selected{% endif %}>{{ text }}</option>{% endfor %}</select></label>
+{% else %}
+{% set label, low, high = fields[name] %}
+{#- A whole number may not take decimals; the browser stops them first. -#}
+<label>{{ label }}<input type="number" name="{{ name }}" value="{{ "%.12g"|format(values[name]) }}" min="{{ "%g"|format(low) }}" max="{{ "%g"|format(high) }}" step="{{ "1" if values[name] is integer else "any" }}"></label>{% if name == "recording_bitrate" %}<span id="bitrate-hint"></span>{% endif %}
+{% endif %}
+{% endmacro %}
+{% if view.saved %}<p data-saved>Settings saved</p>{% endif %}
+{#- -#}
+<form id="settings-form"{% if view.saved %} hx-swap-oob="true"{% endif %} hx-put="/api/settings" hx-target="#settings-message">
+{% for title, names in sections.items() %}
+<fieldset><legend>{{ title }}<button type="button" popovertarget="help-{{ loop.index0 }}" aria-label="About {{ title }}" aria-describedby="help-{{ loop.index0 }}">{{ icon("info") }}</button></legend>
+<div id="help-{{ loop.index0 }}" popover>{{ descriptions[title] }}</div>
+{% if view.no_camera and "recording_auto" in names %}<strong>No camera connected</strong>{% endif %}
+{% for name in names %}
+{{ setting_input(name, view.values) }}
+{% endfor %}
+</fieldset>
+{% endfor %}
+</form>
+{#- -#}
+<div id="settings-actions" hx-swap-oob="true"><button id="restore-defaults" hx-delete="/api/settings" hx-target="#settings-message" hx-confirm="Restore the default settings? Your own values will be lost."{% if view.at_defaults %} disabled{% endif %}>Restore defaults</button><button id="save" type="submit" form="settings-form" disabled>Save</button></div>

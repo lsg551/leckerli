@@ -6,6 +6,7 @@ requires-python = ">=3.12"
 dynamic = ["version"]
 dependencies = [
   "gpiozero>=2.0.1",
+  "jinja2>=3.1",
   "structlog>=24.1.0",
   # picamera2 is provided by Raspberry Pi OS via `apt install python3-picamera2`
   # (pip resolution pulls python-prctl, which needs libcap headers). Install it
@@ -40,6 +41,7 @@ browser = [
 include = ["leckerli*"]
 
 [tool.setuptools.package-data]
+"leckerli.server" = ["templates/*.html"]
 "leckerli.www" = ["*.html", "*.css", "*.svg", "*.png", "vendor/*.js"]
 "leckerli.data" = ["*.service", "motd"]
 

@@ -25,7 +25,9 @@ from ..lib import motor
 from ..lib.camera import FrameSource, Picamera2Source, StdinMjpegSource
 from ..service import Journal
 from ..settings import Settings, SettingsStore
-from .html import (
+from .recorder import RECORDING_ID, Kind, Reason, Recorder
+from .stream import StreamError, StreamPublisher
+from .views import (
     ActivityView,
     DispensedView,
     FailureView,
@@ -37,8 +39,6 @@ from .html import (
     View,
     render,
 )
-from .recorder import RECORDING_ID, Kind, Reason, Recorder
-from .stream import StreamError, StreamPublisher
 
 log = structlog.get_logger(__name__)
 
@@ -612,7 +612,7 @@ class Handler(SimpleHTTPRequestHandler):
         A program gets how many treats were dispensed on every day shown
         (`days`, zeros included, which also says which days are shown), how
         many in total on them and overall, and how many today. The page gets
-        the graph; see `html.activity_html`.
+        the graph; see the template `activity.html`.
         """
         activity = self.app.activity
         try:

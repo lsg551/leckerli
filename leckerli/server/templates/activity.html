@@ -1,0 +1,38 @@
+{#- What the activity page shows: one square per day, coloured by its treats.
+
+    The squares are grouped in weeks from Monday to Sunday, the oldest week
+    first, so that they are read in the order of time on every screen: from left
+    to right on a wide screen, from top to bottom on a phone
+    (styles/activity.css). The script of the page places the month names and
+    shows what a square says when it is pointed at (data-tip). Each square says
+    its day and its treats as its accessible name (aria-label) for a screen
+    reader. The newest square is the stop of the Tab key.
+
+    The day that names a month carries data-month, for the script of the page.
+    The year chosen is asked for from the server and put in place of the graph
+    (hx-swap-oob), so that the address of the page can name it. -#}
+{#- The days, their levels, the month names and the newest day are read once:
+    a read builds the whole year again, and every square below asks for them. -#}
+{% set days = view.days %}
+{% set level = view.levels %}
+{% set anchors = view.anchors %}
+{% set newest = view.newest %}
+{% set total = days.values() | sum %}
+<p id="activity-summary">{{ "{:,}".format(total) }} treat{{ "" if total == 1 else "s" }} in {{ "the last year" if view.year is none else view.year }}</p>
+<div id="activity-plot">
+<div id="activity-months" aria-hidden="true">{% for day in anchors %}<span data-month="{{ day.strftime("%Y-%m") }}">{{ months[day.month - 1][:3] }}</span>{% endfor %}</div>
+<div id="activity-weekdays" aria-hidden="true">{% for name in weekdays %}<span data-letter="{{ name[0] }}">{{ name[:3] }}</span>{% endfor %}</div>
+<div id="activity-graph" role="grid" aria-label="Treats per day">
+{% for week in view.weeks %}
+<div role="row">
+{% for day, count in week %}
+{% set treats = ("no treats" if count == 0 else "{} treat{}".format(count, "" if count == 1 else "s")) | capitalize %}
+{% set said = treats ~ " on " ~ months[day.month - 1] ~ " " ~ ordinal(day.day) %}
+<div role="gridcell" data-date="{{ day.isoformat() }}" data-level="{{ level[day] }}" data-weekday="{{ day.isoweekday() }}"{% if day in anchors %} data-month="{{ day.strftime("%Y-%m") }}"{% endif %} tabindex="{{ 0 if day == newest else -1 }}" data-tip="{{ said }}" aria-label="{{ treats }} on {{ weekdays[day.weekday()] }}, {{ day.day }} {{ months[day.month - 1] }} {{ day.year }}"></div>
+{% endfor %}
+</div>
+{% endfor %}
+</div>
+</div>
+<p id="activity-legend" aria-hidden="true"><span>Less</span><span>{% for number in range(level_count) %}<span data-level="{{ number }}"></span>{% endfor %}</span><span>More</span></p>
+<select id="activity-year" name="year" aria-label="Year" hx-swap-oob="true" hx-get="/api/activity" hx-trigger="change" hx-include="this" hx-target="#activity"><option value=""{% if view.year is none %} selected{% endif %}>Last Year</option>{% for number in view.years %}<option value="{{ number }}"{% if number == view.year %} selected{% endif %}>{{ number }}</option>{% endfor %}</select>

@@ -22,7 +22,7 @@ from leckerli import logging as log_config
 from leckerli.activity import DISPENSE, Activity
 from leckerli.lib.camera import FrameSource, Picamera2Source
 from leckerli.server.recorder import Reason
-from leckerli.settings import DESCRIPTIONS, SECTIONS, Settings
+from leckerli.settings import SECTIONS, Settings
 from tests.helpers import (
     FAKE_ENCODER_FACTORY,
     FAKE_OUTPUT_FACTORY,
@@ -91,24 +91,17 @@ def status_and_headers(
 def test_serves_the_index_page(tmp_path: Path) -> None:
     port = start_server(None, tmp_path)
 
-    status, _, body = request(port, "GET", "/")
+    status, content_type, _ = request(port, "GET", "/")
 
-    assert status == 200
-    assert b'id="stream"' in body
-    # The version is on the System page.
-    assert b"/api/version" not in body
+    assert (status, content_type.startswith("text/html")) == (200, True)
 
 
-def test_the_settings_page_waits_for_the_buttons(tmp_path: Path) -> None:
+def test_serves_the_settings_page(tmp_path: Path) -> None:
     port = start_server(None, tmp_path)
 
-    _, _, page = request(port, "GET", "/settings")
+    status, content_type, _ = request(port, "GET", "/settings")
 
-    # The bar at the bottom gets the buttons from the server, and what it says
-    # about a save stands above them. The version is not on this page.
-    assert b"/api/version" not in page
-    assert b'<div id="settings-bar">' in page
-    assert page.index(b'id="settings-message"') < page.index(b'id="settings-actions"')
+    assert (status, content_type.startswith("text/html")) == (200, True)
 
 
 @pytest.mark.parametrize(
@@ -381,76 +374,31 @@ def test_version_answers_the_number_to_the_page(tmp_path: Path) -> None:
     assert body == __version__.encode()
 
 
-def test_the_menu_of_the_main_page_leads_to_the_other_pages(tmp_path: Path) -> None:
-    port = start_server(None, tmp_path)
-
-    _, _, page = request(port, "GET", "/")
-
-    # The browser opens and closes the menu itself (popover).
-    assert b'<button type="button" popovertarget="menu" aria-label="Menu"' in page
-    assert b'<nav id="menu" popover' in page
-    assert b'<a href="/settings"' in page
-    assert b'<a href="/system"' in page
-
-
 def test_serves_the_system_page(tmp_path: Path) -> None:
     port = start_server(None, tmp_path)
 
-    status, _, page = request(port, "GET", "/system")
+    status, content_type, _ = request(port, "GET", "/system")
 
-    assert status == 200
-    assert b'hx-get="/api/system"' in page
-    # The version stands in the title row; the name links to the project.
-    assert (
-        b'<a href="https://github.com/lsg551/leckerli" class="hover:underline">leckerli</a>'
-        b' v<span hx-get="/api/version" hx-trigger="load"></span>' in page
-    )
-
-
-def test_the_system_page_shows_the_level_of_the_log_that_is_stored(tmp_path: Path) -> None:
-    port = start_server(
-        None, tmp_path, settings='{"camera_idle_timeout": 0.2, "log_level": "debug"}'
-    )
-
-    status, content_type, page = request(port, "GET", "/api/system", headers=PAGE)
-
-    # A group that sets the level of the log: one option per level, the one
-    # that is stored chosen. Without a journal of the service there is nothing
-    # to download, and a program gets no group.
     assert (status, content_type.startswith("text/html")) == (200, True)
-    assert page.decode() == (
-        "<fieldset><legend>Logging</legend>"
-        '<p><label for="log-level">Log level</label><select id="log-level">'
-        '<option value="critical">Critical</option><option value="error">Error</option>'
-        '<option value="warning">Warning</option><option value="info">Info</option>'
-        '<option value="debug" selected>Debug</option></select>'
-        '<output id="log-level-message" aria-live="polite"></output></p></fieldset>'
-    )
-    assert json.loads(request(port, "GET", "/api/system")[2]) == {"log": None}
 
 
-def test_the_system_page_downloads_the_log_with_a_journal(tmp_path: Path) -> None:
-    port = start_server(None, tmp_path, journal=FakeJournal())
+@pytest.mark.parametrize(
+    ("journal", "log"),
+    [(None, None), (FakeJournal(), "/api/log")],
+    ids=["outside the service", "in the service"],
+)
+def test_a_program_gets_the_address_of_the_log_only_in_the_service(
+    tmp_path: Path, journal: FakeJournal | None, log: str | None
+) -> None:
+    port = start_server(None, tmp_path, journal=journal)
 
-    page = request(port, "GET", "/api/system", headers=PAGE)[2].decode()
+    status, content_type, _ = request(port, "GET", "/api/system", headers=PAGE)
+    answer = json.loads(request(port, "GET", "/api/system")[2])
 
-    # The group comes with a form that downloads the log: the number of days
-    # is the choice of the owner, kept from 1 to 9999 by the browser, and a
-    # button that is styled as text sends it. The level that is stored is chosen.
-    assert page.startswith(
-        "<fieldset><legend>Logging</legend>"
-        '<p><label for="log-level">Log level</label><select id="log-level">'
-    )
-    assert '<option value="info" selected>Info</option>' in page
-    assert page[page.index("<form") :] == (
-        '<form id="log" action="/api/log" method="get">'
-        "<label>The log of"
-        ' <span>the last <input type="number" name="days" min="1" max="9999" value="14"'
-        " required> days</span></label>"
-        '<button type="submit">Download</button></form></fieldset>'
-    )
-    # A program gets the address of the log instead.
-    assert json.loads(request(port, "GET", "/api/system")[2]) == {"log": "/api/log"}
+    # The page gets the group either way; which level is chosen and how the
+    # log is downloaded is what the browser tests see.
+    assert (status, content_type.startswith("text/html")) == (200, True)
+    assert answer == {"log": log}
 
 
 def test_the_level_of_the_log_that_is_stored_holds_from_the_start(
@@ -681,22 +629,14 @@ def test_settings_answer_a_form_to_the_page(tmp_path: Path) -> None:
         port, "GET", "/api/settings", headers={"HX-Request": "true"}
     )
 
-    assert status == 200
-    assert content_type.startswith("text/html")
-    # One group per subject, and one control per setting. The level of the log
-    # is not among them: the System page sets it.
+    assert (status, content_type.startswith("text/html")) == (200, True)
+    # One control per setting. The level of the log is not among them: the
+    # System page sets it.
     shown = [name for names in SECTIONS.values() for name in names]
     assert body.count(b"<input ") + body.count(b"<select ") == len(shown)
     for name in shown:
         assert body.count(f'name="{name}"'.encode()) == 1
     assert b'name="log_level"' not in body
-    # The "i" of each group opens a box that says what the group is for; a
-    # screen reader gets the same text from the button.
-    for number, description in enumerate(DESCRIPTIONS.values()):
-        assert f'<div id="help-{number}" popover>{html.escape(description)}</div>'.encode() in body
-        assert f'popovertarget="help-{number}" aria-label="About'.encode() in body
-        assert f'aria-describedby="help-{number}"'.encode() in body
-    assert body.count(b'<use href="/icons.svg#info"/>') == len(SECTIONS)
 
 
 @pytest.mark.parametrize(
@@ -709,31 +649,12 @@ def test_the_settings_page_warns_of_a_missing_camera(
 ) -> None:
     port = start_server(source, tmp_path)
 
-    # First in the group of the recording settings, and again after a save.
-    bodies = [
+    # When the page opens, and again after a save.
+    for body in (
         request(port, "GET", "/api/settings", headers=PAGE)[2],
         request(port, "PUT", "/api/settings", body=b"jpeg_quality=80", headers=PAGE)[2],
-    ]
-    warning = b"<strong>No camera connected</strong><label>Record dispenses automatically"
-    for body in bodies:
-        assert (warning in body) is warned
-        assert body.count(b"<strong>") == int(warned)
-
-
-def test_restore_defaults_is_disabled_while_the_defaults_are_set(tmp_path: Path) -> None:
-    port = start_server(None, tmp_path, settings="{}")
-
-    _, _, body = request(port, "GET", "/api/settings", headers={"HX-Request": "true"})
-
-    # The button sends no values, because the server owns the defaults. htmx
-    # asks before it sends.
-    assert (
-        b'<button id="restore-defaults" hx-delete="/api/settings" '
-        b'hx-target="#settings-message" '
-        b'hx-confirm="Restore the default settings? Your own values will be lost." '
-        b"disabled>Restore defaults</button>" in body
-    )
-    assert b'<input type="hidden"' not in body
+    ):
+        assert (b"<strong>No camera connected</strong>" in body) is warned
 
 
 def test_a_program_changes_settings_with_json(tmp_path: Path) -> None:
@@ -761,32 +682,16 @@ def test_a_program_changes_settings_with_json(tmp_path: Path) -> None:
 def test_the_page_changes_settings_with_a_form(tmp_path: Path) -> None:
     port = start_server(None, tmp_path)
 
-    status, _, body = request(
+    status, content_type, _ = request(
         port,
         "PUT",
         "/api/settings",
         body=b"dispense_duration=3.5&jpeg_quality=95",
-        headers={"HX-Request": "true"},
+        headers=PAGE,
     )
 
-    assert status == 200
-    # The message, then a fresh form. htmx puts it on the page in place of the
-    # old one, so that the page shows what was stored. The page colours the
-    # message green because the server marks it as saved.
-    assert body.startswith(
-        b'<p data-saved>Settings saved</p><form id="settings-form" hx-swap-oob="true"'
-    )
-    assert b'<input type="number" name="jpeg_quality" value="95"' in body
-    # The restore button is enabled now: a value differs from the defaults. It
-    # comes with Save in one row for the bar at the bottom of the page.
-    assert body.endswith(
-        b'<div id="settings-actions" hx-swap-oob="true">'
-        b'<button id="restore-defaults" hx-delete="/api/settings" '
-        b'hx-target="#settings-message" '
-        b'hx-confirm="Restore the default settings? Your own values will be lost.">'
-        b"Restore defaults</button>"
-        b'<button id="save" type="submit" form="settings-form" disabled>Save</button></div>'
-    )
+    # The message and the fresh form are what the browser tests see.
+    assert (status, content_type.startswith("text/html")) == (200, True)
     assert json.loads(request(port, "GET", "/api/settings")[2])["jpeg_quality"] == 95
 
 
@@ -803,18 +708,13 @@ def test_the_page_restores_the_defaults(monkeypatch: pytest.MonkeyPatch, tmp_pat
     )
 
     with structlog.testing.capture_logs() as logs:
-        status, _, answer = request(port, "DELETE", "/api/settings", headers={"HX-Request": "true"})
+        status, content_type, _ = request(port, "DELETE", "/api/settings", headers=PAGE)
 
-    assert status == 200
+    # The message and the fresh form are what the browser tests see.
+    assert (status, content_type.startswith("text/html")) == (200, True)
     assert json.loads(path.read_text()) == dataclasses.asdict(Settings())
     saved = next(entry for entry in logs if entry["event"] == "settings saved")
     assert saved["changed"] == ["camera_idle_timeout", "dispense_duration", "jpeg_quality"]
-    assert answer.startswith(b"<p data-saved>Settings saved</p>")
-    assert b'<input type="number" name="jpeg_quality" value="90"' in answer
-    assert answer.endswith(
-        b" disabled>Restore defaults</button>"
-        b'<button id="save" type="submit" form="settings-form" disabled>Save</button></div>'
-    )
 
 
 def test_a_restore_at_the_defaults_changes_nothing(tmp_path: Path) -> None:
@@ -897,6 +797,12 @@ def test_the_page_and_programs_may_change_the_device(
         (b"dispense_duration=", PAGE, "dispense_duration must be a number, not ''"),
         # A program may not send a name that is no setting.
         (b'{"treats": 3}', PROGRAM, "unknown setting 'treats'"),
+        # What the page shows of a reason is text, even a reason with markup in it.
+        (
+            b'{"<b>treats</b>": 3}',
+            {"HX-Request": "true", "Content-Type": "application/json"},
+            "unknown setting '<b>treats</b>'",
+        ),
         (b"[1]", PROGRAM, "the body must hold a JSON object"),
         # The level of the log is one of its five names.
         (
@@ -911,6 +817,7 @@ def test_the_page_and_programs_may_change_the_device(
         "outside the limits",
         "empty",
         "unknown name",
+        "a name with markup",
         "no object",
         "no level",
     ],
@@ -925,8 +832,10 @@ def test_a_change_that_is_not_allowed_is_refused_and_not_stored(
 
     assert status == 400
     if "HX-Request" in headers:
-        # The page gets the reason, escaped.
-        assert answer == html.escape(reason).encode()
+        # The page gets the reason as text: it reads the same once decoded, and
+        # nothing in it can be taken for markup.
+        assert html.unescape(answer.decode()) == reason
+        assert re.search(rb"<[a-zA-Z/]", answer) is None
     else:
         # A program gets the reason in JSON.
         assert json.loads(answer) == {"error": "invalid settings", "detail": reason}
@@ -1133,9 +1042,6 @@ RECORDING = {
     "dispense_duration": 0.1,
     "recording_after": 0.1,
 }
-BUTTON = '<button id="record" type="button" hx-swap-oob="true"'
-CAMERA_ICON = b'<svg aria-hidden="true"><use href="/icons.svg#camera"/></svg>'
-STOP_ICON = b'<use href="/icons.svg#stop"/>'
 
 
 def clips(tmp_path: Path) -> list[Path]:
@@ -1176,70 +1082,34 @@ def test_the_page_switches_the_recording_of_dispenses_on_and_off(tmp_path: Path)
     assert state(port) == {"recording": None, "remaining": 0.0, "manual": True, "automatic": True}
 
 
-def test_the_state_of_a_recording_is_the_label_and_the_button_for_the_page(tmp_path: Path) -> None:
+def test_the_answers_about_a_recording_are_html_for_the_page(tmp_path: Path) -> None:
     port = start_server(FakeJpegSource(), tmp_path)
 
-    # The dot of the label is drawn by the stylesheet, not sent by the server.
-    status, content_type, body = request(
-        port, "GET", "/api/recording", headers={"HX-Request": "true"}
-    )
-    assert status == 200
-    assert content_type.startswith("text/html")
-    icon = CAMERA_ICON
-    assert body == (
-        b'<span id="recording" hx-swap-oob="true">recording</span>'
-        + (
-            BUTTON + ' hx-post="/api/recording" hx-swap="none" title="Start a recording"'
-            ' aria-label="Start a recording">'
-        ).encode()
-        + icon
-        + b"</button>"
-    )
-
-    # A dispense from now on would be recorded: the label says so, for the
-    # moment the Dispense button is pressed.
-    request(port, "PUT", "/api/settings", body=b"recording_auto=on", headers={"HX-Request": "true"})
-
-    _, _, body = request(port, "GET", "/api/recording", headers={"HX-Request": "true"})
-    assert body.startswith(b'<span id="recording" hx-swap-oob="true" data-expected>')
-
-    # A recording by hand: the label asks the page to look again, after ten
-    # seconds at the most although the recording is meant to run for five
-    # minutes, because a recording can end earlier. It says how long the
-    # recording has run, and the page counts on from that. The button stops it.
-    status, _, body = request(port, "POST", "/api/recording", headers={"HX-Request": "true"})
-    assert status == 200
-    assert re.match(
-        rb'<span id="recording" hx-swap-oob="true" data-expected data-recording'
-        rb' data-elapsed="\d+" hx-get="/api/recording"'
-        rb' hx-trigger="load delay:10s" hx-swap="none">recording'
-        rb' <span id="recording-time">\d:\d\d</span></span>',
-        body,
-    )
-    assert (
-        BUTTON
-        + ' data-recording hx-delete="/api/recording" hx-swap="none" title="Stop the recording"'
-    ).encode() in body
-    assert STOP_ICON in body
+    # What the label and the button show is what the browser tests see. Every
+    # answer must render: none runs; a dispense from now on would be recorded;
+    # a recording by hand runs; one is dispensed meanwhile; the recording ends.
+    answers = [request(port, "GET", "/api/recording", headers=PAGE)]
+    request(port, "PUT", "/api/settings", body=b"recording_auto=on", headers=PAGE)
+    answers.append(request(port, "GET", "/api/recording", headers=PAGE))
+    answers.append(request(port, "POST", "/api/recording", headers=PAGE))
+    # Five minutes, less the moment that passed since it started.
     state_now = state(port)
     assert state_now["recording"] == "manual"
-    # Five minutes, less the moment that passed since it started.
     assert 295 < state_now["remaining"] <= 300
 
     monkeypatch = pytest.MonkeyPatch()
     monkeypatch.setattr(api.motor, "rotate", lambda *args, **kwargs: None)
     try:
-        _, _, body = request(port, "POST", "/api/dispense", headers={"HX-Request": "true"})
+        answers.append(request(port, "POST", "/api/dispense", headers=PAGE))
     finally:
         monkeypatch.undo()
-    assert body.startswith(b'<span id="recording" hx-swap-oob="true"')
-    assert b'title="Stop the recording"' in body
 
-    status, _, body = request(port, "DELETE", "/api/recording", headers={"HX-Request": "true"})
-    assert status == 200
-    assert body.startswith(b'<span id="recording" hx-swap-oob="true" data-expected>')
-    assert b'hx-post="/api/recording"' in body
+    answers.append(request(port, "DELETE", "/api/recording", headers=PAGE))
+
+    for status, content_type, _ in answers:
+        assert (status, content_type.startswith("text/html")) == (200, True)
     assert state(port)["recording"] is None
+    # The recording by hand covered the dispense: one clip was written.
     assert wait_until(lambda: finished(tmp_path))
     assert len(clips(tmp_path)) == 1
 
@@ -1257,19 +1127,17 @@ def test_a_second_recording_by_hand_answers_409(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "source", [FakeJpegSource(), None], ids=["with a camera", "without a camera"]
 )
-def test_the_button_is_hidden_while_recordings_by_hand_are_turned_off(
+def test_recordings_by_hand_are_refused_while_their_switch_is_off(
     tmp_path: Path, source: FrameSource | None
 ) -> None:
     # The switch comes before the camera: on a computer without a camera, the
-    # button is hidden as well, not shown greyed out.
+    # recording is refused as turned off as well, not as impossible.
     port = start_server(
         source, tmp_path, settings='{"camera_idle_timeout": 0.2, "recording_manual": false}'
     )
 
-    _, _, answer_html = request(port, "GET", "/api/recording", headers=PAGE)
     status, _, body = request(port, "POST", "/api/recording")
 
-    assert BUTTON.encode() + b" hidden>" in answer_html
     assert (status, json.loads(body)["error"]) == (409, Reason.TURNED_OFF)
     assert state(port)["manual"] is False
 
@@ -1280,20 +1148,13 @@ def test_a_recording_by_hand_can_be_stopped_after_its_switch_is_turned_off(
     port = start_server(FakeJpegSource(), tmp_path)
     assert request(port, "POST", "/api/recording", headers=PAGE)[0] == 200
 
-    # Turned off while the recording runs: the button stays, so that the
-    # recording can still be ended from the page.
+    # Turned off while the recording runs, the recording can still be ended.
     assert (
         request(port, "PUT", "/api/settings", body=b"recording_manual=off", headers=PAGE)[0] == 200
     )
 
-    answer_html = request(port, "GET", "/api/recording", headers=PAGE)[2]
-    assert b" hidden>" not in answer_html
-    assert b'title="Stop the recording"' in answer_html
-
     assert request(port, "DELETE", "/api/recording", headers=PAGE)[0] == 200
     assert state(port)["recording"] is None
-    # Ended: the button goes, as the switch says.
-    assert BUTTON.encode() + b" hidden>" in request(port, "GET", "/api/recording", headers=PAGE)[2]
 
 
 def test_a_dispense_that_is_not_recorded_by_its_switch_is_not_news_in_the_log(
@@ -1331,20 +1192,10 @@ def test_a_dispense_records_a_clip(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
         settings=json.dumps({**RECORDING, "recording_after": 0.9}),
     )
 
-    status, _, body = request(port, "POST", "/api/dispense", headers=PAGE)
+    status, content_type, _ = request(port, "POST", "/api/dispense", headers=PAGE)
 
-    # The answer carries the label and the button of the recording: the label
-    # asks the page to look again, and the button is greyed out while the
-    # encoder is busy.
-    assert status == 200
-    assert re.match(
-        rb'<span id="recording" hx-swap-oob="true" data-expected data-recording'
-        rb' data-elapsed="\d+" hx-get="/api/recording"'
-        rb' hx-trigger="load delay:1s" hx-swap="none">recording'
-        rb' <span id="recording-time">\d:\d\d</span></span>',
-        body,
-    )
-    assert BUTTON.encode() + b' disabled title="A dispense is being recorded">' in body
+    # What the answer lets the page show is what the browser tests see.
+    assert (status, content_type.startswith("text/html")) == (200, True)
     state_now = state(port)
     assert (state_now["recording"], state_now["manual"]) == ("dispense", False)
     assert state_now["automatic"] is True
@@ -1379,42 +1230,16 @@ def test_a_clip_is_listed_for_a_program(monkeypatch: pytest.MonkeyPatch, tmp_pat
     assert 0.2 <= entry["seconds"] < 2
 
 
-def test_the_recordings_page_shows_a_box_for_a_clip(
+def test_the_preview_of_a_clip_is_the_first_picture_of_the_camera(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(api.motor, "rotate", lambda *args, **kwargs: None)
     port = start_server(FakeJpegSource(), tmp_path, settings=json.dumps(RECORDING))
     identifier = dispense_a_clip(port, tmp_path)
 
-    status, content_type, body = request(port, "GET", "/api/recordings", headers=PAGE)
-
-    assert status == 200
-    assert content_type.startswith("text/html")
-    # The count of the videos against the limit goes next to the title; there
-    # is nothing to note, so the boxes follow at once.
-    assert body.startswith(
-        '<span id="recordings-summary" hx-swap-oob="true">1 video · 0/500 MB (0%)</span>'
-        "<ul>".encode()
-    )
-    assert (
-        f'<li><video controls preload="none" src="/api/recordings/file?id={identifier}"'
-        f' poster="/api/recordings/poster?id={identifier}"></video>'.encode()
-    ) in body
-    assert "s · 0.3 MB · auto</p>".encode() in body
-    assert b" UTC</time><br>0." in body
-    assert (
-        f'<a href="/api/recordings/file?id={identifier}" download="{identifier}.mp4"'
-        ' title="Download" aria-label="Download">'
-        '<svg aria-hidden="true"><use href="/icons.svg#download"/></svg></a>'
-    ).encode() in body
-    assert (
-        f'<button hx-delete="/api/recordings?id={identifier}"'
-        ' hx-confirm="Delete this recording?" hx-target="#recordings" title="Delete"'
-        ' aria-label="Delete"><svg aria-hidden="true"><use href="/icons.svg#delete"/>'
-        "</svg></button>"
-    ).encode() in body
-    # The preview picture is the first picture of the camera.
+    # What the page shows for a clip is what the browser tests see.
     status, content_type, body = request(port, "GET", f"/api/recordings/poster?id={identifier}")
+
     assert (status, content_type) == (200, "image/jpeg")
     assert body == jpeg(1)
 
@@ -1473,13 +1298,13 @@ def test_a_recording_is_deleted_and_answers_the_list_that_is_left(
     port = start_server(FakeJpegSource(), tmp_path, settings=json.dumps(RECORDING))
     identifier = dispense_a_clip(port, tmp_path)
 
-    status, _, body = request(port, "DELETE", f"/api/recordings?id={identifier}", headers=PAGE)
-
-    assert status == 200
-    assert body.startswith(
-        '<span id="recordings-summary" hx-swap-oob="true">0 videos · 0/500 MB (0%)</span>'
-        "<p>No recordings yet.</p>".encode()
+    status, content_type, _ = request(
+        port, "DELETE", f"/api/recordings?id={identifier}", headers=PAGE
     )
+
+    # The page gets the list that is left; what it shows is what the browser
+    # tests see.
+    assert (status, content_type.startswith("text/html")) == (200, True)
     assert list((tmp_path / "recordings").iterdir()) == []
     status, _, body = request(port, "DELETE", f"/api/recordings?id={identifier}")
     assert (status, json.loads(body)) == (404, {"error": "unknown recording"})
@@ -1526,63 +1351,47 @@ def test_a_dispense_with_a_full_folder_is_answered_without_a_recording(
     assert len(clips(tmp_path)) == 1
 
 
-def test_the_recordings_page_shows_the_count_and_an_empty_list_by_default(tmp_path: Path) -> None:
+def test_the_recordings_page_is_empty_by_default(tmp_path: Path) -> None:
     # The storage limit is given because its default is a share of the disk of
     # the computer that runs the tests.
     port = start_server(
         None, tmp_path, settings='{"camera_idle_timeout": 0.2, "recording_limit_mb": 500}'
     )
 
-    # Nothing is recorded yet: the count and the line of the empty list. That
-    # dispenses are not recorded by default is a setting, which the settings
-    # page shows; a missing camera is said there too, not here.
-    _, content_type, body = request(port, "GET", "/api/recordings", headers={"HX-Request": "true"})
-    assert content_type.startswith("text/html")
-    assert (
-        body
-        == (
-            '<span id="recordings-summary" hx-swap-oob="true">0 videos · 0/500 MB (0%)</span>'
-            "<p>No recordings yet.</p>"
-        ).encode()
-    )
+    status, content_type, _ = request(port, "GET", "/api/recordings", headers=PAGE)
     listing = json.loads(request(port, "GET", "/api/recordings")[2])
-    assert listing["notes"] == []
-    assert listing["warnings"] == []
+
+    # Nothing is noted or warned: that dispenses are not recorded by default
+    # is a setting, which the settings page shows; a missing camera is said
+    # there too, not here.
+    assert (status, content_type.startswith("text/html")) == (200, True)
+    assert (listing["recordings"], listing["notes"], listing["warnings"]) == ([], [], [])
 
 
-def test_the_recordings_page_links_to_the_settings_when_no_recording_is_allowed(
-    tmp_path: Path,
-) -> None:
+def test_a_program_is_told_only_when_no_recording_is_allowed(tmp_path: Path) -> None:
     port = start_server(FakeJpegSource(), tmp_path)
     page = {"HX-Request": "true"}
 
     def save(form: bytes) -> None:
         request(port, "PUT", "/api/settings", body=form, headers=page)
 
+    def listing() -> dict[str, Any]:
+        return json.loads(request(port, "GET", "/api/recordings")[2])
+
     # Both kinds allowed, or one of them: nothing to say. A switch that is
     # turned off shows on the settings page.
     save(b"recording_auto=on")
-    assert json.loads(request(port, "GET", "/api/recordings")[2])["notes"] == []
+    assert (listing()["notes"], listing()["warnings"]) == ([], [])
     save(b"recording_manual=off")
-    listing = json.loads(request(port, "GET", "/api/recordings")[2])
-    assert listing["notes"] == []
-    assert listing["warnings"] == []
-    assert b"<a " not in request(port, "GET", "/api/recordings", headers=page)[2]
+    assert (listing()["notes"], listing()["warnings"]) == ([], [])
 
-    # Both off: nothing can be recorded, so the page says so, with the way to
-    # the settings for the page and with plain words for a program.
+    # Both off: nothing can be recorded, so a program is told in plain words.
+    # The page shows the way to the settings instead.
     save(b"recording_auto=off")
-    body = request(port, "GET", "/api/recordings", headers=page)[2]
-    assert (
-        '<p id="recordings-status">Recording is turned off. '
-        '<a href="/settings">Turn it on in the settings</a>.</p>' in body.decode()
-    )
-    listing = json.loads(request(port, "GET", "/api/recordings")[2])
-    assert listing["notes"] == ["Recording is turned off."]
-    assert listing["warnings"] == []
+    assert (listing()["notes"], listing()["warnings"]) == (["Recording is turned off."], [])
 
 
-def test_a_full_folder_is_a_warning_on_the_recordings_page(tmp_path: Path) -> None:
+def test_a_program_is_warned_when_the_folder_is_full(tmp_path: Path) -> None:
     port = start_server(
         FakeJpegSource(), tmp_path, settings=json.dumps({**RECORDING, "recording_limit_mb": 1})
     )
@@ -1591,33 +1400,10 @@ def test_a_full_folder_is_a_warning_on_the_recordings_page(tmp_path: Path) -> No
         b"x" * 1_000_000
     )
 
-    _, _, body = request(port, "GET", "/api/recordings", headers={"HX-Request": "true"})
+    listing = json.loads(request(port, "GET", "/api/recordings")[2])
 
-    # The warning stands in its own line, after the count and before the list.
-    assert (
-        '<span id="recordings-summary" hx-swap-oob="true">0 videos · 0/1 MB (0%)</span>'
-        '<p id="recordings-status">'
-        "<strong>The folder is full: delete recordings to record new ones.</strong></p>"
-        "<p>No recordings yet.</p>" in body.decode()
-    )
-
-
-def test_the_recordings_page_shows_the_share_of_the_limit_in_use(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    monkeypatch.setattr(api.motor, "rotate", lambda *args, **kwargs: None)
-    port = start_server(
-        FakeJpegSource(), tmp_path, settings=json.dumps({**RECORDING, "recording_limit_mb": 1})
-    )
-    request(port, "POST", "/api/dispense")
-    assert wait_until(lambda: finished(tmp_path))
-
-    _, _, body = request(port, "GET", "/api/recordings", headers={"HX-Request": "true"})
-
-    assert body.startswith(
-        '<span id="recordings-summary" hx-swap-oob="true">1 video · 0/1 MB (30%)</span>'
-        "<ul>".encode()
-    )
+    assert (listing["recordings"], listing["used"]) == ([], 0)
+    assert listing["warnings"] == ["The folder is full: delete recordings to record new ones."]
 
 
 def test_a_dispense_is_logged_for_the_activity_page(
@@ -1673,69 +1459,19 @@ def test_the_days_shown_depend_on_the_year_asked_for(tmp_path: Path) -> None:
         today.timetuple().tm_yday,
     )
 
-    # Without an event there is no year to choose from.
-    status, _, body = request(port, "GET", "/api/activity", headers=PAGE)
-    assert status == 200
-    assert body.endswith(b'<option value="" selected>Last Year</option></select>')
 
-
-def test_the_activity_page_gets_the_graph_of_a_year(tmp_path: Path) -> None:
+def test_the_activity_page_answers_the_page_and_refuses_a_year_that_is_no_number(
+    tmp_path: Path,
+) -> None:
     activity = Activity(tmp_path / "activity.jsonl", tz=UTC)
     port = start_server(None, tmp_path, activity=activity)
     activity.record(DISPENSE, at=datetime(2025, 6, 1, 12, tzinfo=UTC))
-    year = activity.today().year
 
-    status, content_type, body = request(port, "GET", "/api/activity?year=2025", headers=PAGE)
+    status, content_type, _ = request(port, "GET", "/api/activity?year=2025", headers=PAGE)
 
+    # What the squares say, how they are coloured and grouped, and which years
+    # can be chosen is what the browser tests and the tests of the view see.
     assert (status, content_type.startswith("text/html")) == (200, True)
-    assert body.startswith(b'<p id="activity-summary">1 treat in 2025</p>')
-    # One square per day, the newest week first. A square says its day, how
-    # many treats and its colour (by `data-level`), and its day of the week
-    # (`data-weekday`, 1 is Monday), which the stylesheet pins it by. It
-    # names itself for a screen reader, and says what it holds in a box when
-    # it is pointed at (data-tip), as GitHub does, with the ending of the day.
-    # The day that names a month carries data-month.
-    assert body.count(b'role="gridcell"') == 365
-    assert body.count(b'role="row"') == 53
-    assert (
-        b'<div role="gridcell" data-date="2025-12-31" data-level="0" data-weekday="3"'
-        b' tabindex="0" data-tip="No treats on December 31st"'
-        b' aria-label="No treats on Wednesday, 31 December 2025"></div>' in body
-    )
-    assert (
-        b'data-date="2025-06-01" data-level="1" data-weekday="7" tabindex="-1"'
-        b' data-tip="1 treat on June 1st" aria-label="1 treat on Sunday, 1 June 2025"' in body
-    )
-    for day, ending in (
-        (2, "nd"),
-        (3, "rd"),
-        (4, "th"),
-        (21, "st"),
-        (22, "nd"),
-        (23, "rd"),
-        (31, "st"),
-    ):
-        assert f'data-tip="No treats on January {day}{ending}"'.encode() in body
-    # A month is named at a day whose week mostly belongs to it: June 2025
-    # starts on a Sunday, so it is named at the Monday after; January is named
-    # at its first day, the first day shown.
-    assert b'data-date="2025-06-02" data-level="0" data-weekday="1" data-month="2025-06"' in body
-    assert (
-        b'data-date="2025-01-01" data-level="0" data-weekday="3" data-month="2025-01"'
-        b' tabindex="-1"' in body
-    )
-    # The newest square is the one stop of the Tab key.
-    assert body.count(b'tabindex="0"') == 1
-    # The last year and every year of the log, the one shown chosen.
-    assert body.endswith(
-        (
-            '<select id="activity-year" name="year" aria-label="Year" hx-swap-oob="true"'
-            ' hx-get="/api/activity" hx-trigger="change" hx-include="this" hx-target="#activity">'
-            '<option value="">Last Year</option>'
-            f'<option value="{year}">{year}</option>'
-            '<option value="2025" selected>2025</option></select>'
-        ).encode()
-    )
 
     # A year that is no number of four digits is refused, with the reason.
     status, _, body = request(port, "GET", "/api/activity?year=abcd")
