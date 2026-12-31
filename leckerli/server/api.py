@@ -733,18 +733,33 @@ def create_server(
 
     def apply(current: Settings) -> None:
         # A saved setting takes effect without a restart: how long the camera
-        # stays on after the last viewer leaves, the picture quality when the
-        # camera starts, and what and how long a dispense records.
+        # stays on after the last viewer leaves, the pictures of the camera (it
+        # starts again for a change while it runs), and what and how long a
+        # dispense records.
         if publisher is not None:
             publisher.idle_timeout = current.camera_idle_timeout
         if isinstance(frame_source, (Picamera2Source, StdinMjpegSource)):
             frame_source.recording_bitrate = int(current.recording_bitrate * 1_000_000)
         if isinstance(frame_source, Picamera2Source):
+            # The camera reads these when it starts, so one that changed makes
+            # it start again. A recording that runs keeps the camera as it is
+            # until it ends (`StreamPublisher.restart`).
+            starts_again = (
+                frame_source.jpeg_quality != current.jpeg_quality
+                or frame_source.video_size != current.video_size
+                or frame_source.video_fps != current.video_fps
+                or frame_source.recording_resolution != current.recording_resolution
+                or frame_source.recording_fps != current.recording_fps
+            )
             frame_source.jpeg_quality = current.jpeg_quality
             frame_source.video_size = current.video_size
             frame_source.video_fps = current.video_fps
             frame_source.recording_resolution = current.recording_resolution
             frame_source.recording_fps = current.recording_fps
+            if starts_again:
+                # A camera always has a publisher; see `create_server`.
+                assert publisher is not None
+                publisher.restart()
         recorder.configure(current)
 
     apply(settings.current)

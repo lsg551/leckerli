@@ -804,6 +804,57 @@ def test_the_camera_settings_reach_the_camera(tmp_path: Path) -> None:
     assert source.recording_bitrate == 8_000_000
 
 
+@pytest.mark.parametrize(
+    ("changes", "recorded", "live"),
+    [
+        ({"jpeg_quality": 80}, (1296, 972), (640, 480)),
+        ({"video_width": "960"}, (1296, 972), (960, 720)),
+        ({"video_fps": 10}, (1296, 972), (640, 480)),
+        ({"recording_resolution": "1920x1080"}, (1920, 1080), (640, 360)),
+        ({"recording_fps": 15}, (1296, 972), (640, 480)),
+    ],
+)
+def test_a_changed_camera_setting_starts_the_camera_again_while_somebody_watches(
+    tmp_path: Path, changes: dict[str, object], recorded: tuple[int, int], live: tuple[int, int]
+) -> None:
+    cameras: list[FakeCamera] = []
+
+    def camera_factory() -> FakeCamera:
+        cameras.append(FakeCamera())
+        return cameras[-1]
+
+    source = Picamera2Source(
+        camera_factory, encoder_factory=FAKE_ENCODER_FACTORY, output_factory=FAKE_OUTPUT_FACTORY
+    )
+    port = start_server(source, tmp_path)
+
+    # A viewer keeps the camera on, as a page does that is open in another tab.
+    viewer = http.client.HTTPConnection("localhost", port, timeout=5)
+    try:
+        viewer.request("GET", "/video")
+        response = viewer.getresponse()
+        assert response.read(64).startswith(b"--frame")
+
+        status, _, _ = request(
+            port,
+            "PUT",
+            "/api/settings",
+            body=json.dumps(changes).encode(),
+            headers=PROGRAM,
+        )
+        assert status == 200
+
+        # The camera that runs was set up with the old setting, so it is
+        # released and a new one is set up with the new one.
+        assert wait_until(lambda: len(cameras) == 2)
+        assert cameras[0].closed
+        assert cameras[1].started
+        configured = cameras[1].configurations[0]
+        assert (configured["main"]["size"], configured["lores"]["size"]) == (recorded, live)
+    finally:
+        viewer.close()
+
+
 def test_settings_that_cannot_be_stored_answer_500(tmp_path: Path) -> None:
     # A folder in place of the file cannot be written to.
     path = tmp_path / "config.json"

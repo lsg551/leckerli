@@ -412,7 +412,9 @@ class Recorder:
         assert self._source is not None
         assert self._publisher is not None
         started = time.monotonic()
-        with self._publisher.subscribe() as frames:
+        # The video may not change while it is written, so the camera stays as
+        # it is until the recording has ended, whatever is saved meanwhile.
+        with self._publisher.subscribe(keep_camera=True) as frames:
             # The subscription switched the camera on. Its first picture is the
             # preview of the recording.
             try:

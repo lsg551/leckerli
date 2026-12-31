@@ -84,6 +84,37 @@ def test_camera_restarts_for_a_later_subscriber() -> None:
     assert source.started == 2
 
 
+def test_restart_starts_the_source_again_and_the_stream_goes_on() -> None:
+    source = FakeSource(interval=0.01)
+    publisher = StreamPublisher(source, idle_timeout=0.5)
+
+    with publisher.subscribe() as frames:
+        assert next(frames).startswith(b"frame-")
+
+        publisher.restart()
+
+        # The old source is closed before the new one starts, and the
+        # subscriber gets the frames of the new one.
+        assert wait_until(lambda: source.started == 2)
+        assert source.stopped == 1
+        assert next(frames).startswith(b"frame-")
+
+
+def test_a_restart_that_nobody_waits_for_is_not_kept_for_a_later_viewer() -> None:
+    source = FakeSource(interval=0.01)
+    publisher = StreamPublisher(source, idle_timeout=0.5)
+
+    publisher.restart()
+
+    with publisher.subscribe() as frames:
+        assert next(frames).startswith(b"frame-")
+        assert next(frames).startswith(b"frame-")
+
+    # The viewer starts the source with the changed settings anyway; a second
+    # start right after would be for nothing.
+    assert source.started == 1
+
+
 def test_subscriber_count_is_released_on_exit() -> None:
     publisher = StreamPublisher(FakeSource(), idle_timeout=0.05)
 

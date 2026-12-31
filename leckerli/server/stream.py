@@ -61,6 +61,10 @@ class StreamPublisher:
         self._thread: threading.Thread | None = None
         self._idle_since: float | None = None
         self._error: BaseException | None = None
+        # Set by `restart` until the consumer has started the source again.
+        self._restart = False
+        # The subscribers that keep the source as it is (see `subscribe`).
+        self._keeping = 0
 
     @property
     def camera_thread(self) -> threading.Thread | None:
@@ -75,12 +79,36 @@ class StreamPublisher:
         thread = self._thread
         return thread if thread is not None and thread.is_alive() else None
 
+    def restart(self) -> None:
+        """Start the source again, so that it delivers what was changed.
+
+        A source is set up when it starts, so a change of its pictures or its
+        frame rate shows only once it starts again. A consumer that runs ends
+        at its next frame and a new one starts in its place, so the subscribers
+        keep their streams.
+
+        The restart waits while a subscriber that keeps the camera is attached.
+        With no subscriber at all there is nothing to restart for: the source
+        stops after the idle timeout, or starts again for the next subscriber,
+        with the change either way.
+        """
+        with self._cond:
+            self._restart = True
+
     @contextmanager
-    def subscribe(self) -> Generator[Generator[bytes, None, None], None, None]:
+    def subscribe(
+        self, *, keep_camera: bool = False
+    ) -> Generator[Generator[bytes, None, None], None, None]:
         """Yield the frames published while the caller is subscribed.
 
         The first subscriber starts the source; the last one to leave arms the
         idle timer, but only when the block is left, so it must be a `with`.
+
+        Args:
+            keep_camera: True for a subscriber that needs the source to stay as
+                it is while it is attached, as a recording does while its
+                video is written. A restart (`restart`) then waits until it
+                has left.
 
         Returns:
             A context manager that yields an iterator of frames.
@@ -88,6 +116,7 @@ class StreamPublisher:
         with self._cond:
             self._subscribers += 1
             count = self._subscribers
+            self._keeping += keep_camera
             self._idle_since = None
             start = self._sequence
             self._start_consumer_locked()
@@ -99,6 +128,7 @@ class StreamPublisher:
         finally:
             with self._cond:
                 self._subscribers -= 1
+                self._keeping -= keep_camera
                 count = self._subscribers
                 if count <= 0:
                     self._idle_since = time.monotonic()
@@ -158,6 +188,7 @@ class StreamPublisher:
             return
 
         self._error = None
+        self._restart = False
         self._thread = threading.Thread(
             target=self._consume,
             name="leckerli-stream",
@@ -166,6 +197,7 @@ class StreamPublisher:
         self._thread.start()
 
     def _consume(self) -> None:
+        restart = False
         frames = self._source.frames()
 
         try:
@@ -180,6 +212,12 @@ class StreamPublisher:
                     else:
                         self._idle_since = None
 
+                    if self._restart and self._keeping == 0 and self._subscribers > 0:
+                        self._restart = False
+                        restart = True
+                        log.info("starting the source again")
+                        break
+
                     self._latest_frame = frame
                     self._sequence += 1
                     self._cond.notify_all()
@@ -191,6 +229,8 @@ class StreamPublisher:
             # The teardown runs while holding the lock so that a subscriber
             # arriving concurrently either sees a live consumer or starts a new
             # one *after* the camera has been released -- never both at once.
+            # The consumer of a restart takes over under the same lock, so a
+            # subscriber never sees a moment without one.
             with self._cond:
                 try:
                     frames.close()
@@ -198,4 +238,6 @@ class StreamPublisher:
                     if self._thread is threading.current_thread():
                         self._thread = None
                     self._idle_since = None
+                    if restart and self._subscribers > 0:
+                        self._start_consumer_locked()
                     self._cond.notify_all()

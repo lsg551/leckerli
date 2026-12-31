@@ -272,6 +272,33 @@ def test_a_recording_ends_when_the_camera_is_started_again_at_once(tmp_path: Pat
     assert source.stopped_recordings == 1
 
 
+def test_a_restart_of_the_camera_waits_for_a_running_recording(tmp_path: Path) -> None:
+    source = FakeJpegSource()
+    publisher = StreamPublisher(source, idle_timeout=0.2)
+    recorder = Recorder(source, publisher, tmp_path / FOLDER)
+    recorder.configure(Settings().replace(ON))
+    assert recorder.start(Kind.MANUAL, 30) is None
+
+    with publisher.subscribe() as frames, structlog.testing.capture_logs() as logs:
+        next(frames)
+        publisher.restart()
+
+        # The frames go on from the camera that was already running: the video
+        # of the recording may not change while it is written.
+        next(frames)
+        assert source.started == 1
+
+        recorder.stop()
+        wait_for_the_end(recorder)
+
+        # The recording is whole, and the camera starts again for the viewer,
+        # whose stream goes on.
+        assert len(recorder.recordings()) == 1
+        assert "recording ended early" not in [entry["event"] for entry in logs]
+        assert wait_until(lambda: source.started == 2)
+        assert next(frames)
+
+
 class SlowStop(FakeJpegSource):
     """A camera whose encoder takes a moment to stop, as closing an mp4 file does."""
 
