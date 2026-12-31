@@ -7,12 +7,13 @@ import threading
 import time
 from collections.abc import Callable, Generator
 from datetime import UTC
+from functools import partial
 from pathlib import Path
-from typing import Any, override
+from typing import Any, cast, override
 
 from leckerli.activity import Activity
 from leckerli.lib.camera import FrameSource
-from leckerli.server.api import create_server
+from leckerli.server.api import App, Handler, create_server
 from leckerli.service import Journal
 from leckerli.settings import SettingsStore
 
@@ -83,6 +84,15 @@ def stop_servers() -> None:
         server = _servers.pop()
         server.shutdown()
         server.server_close()
+
+
+def last_app() -> App:
+    """The app of the server that a test started last."""
+    # The handlers get the app from `create_server` as a keyword of the partial
+    # that makes them, so that is where the server keeps it.
+    app = cast("partial[Handler]", _servers[-1].RequestHandlerClass).keywords["app"]
+    assert isinstance(app, App)
+    return app
 
 
 class FakeCamera:

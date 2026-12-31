@@ -19,12 +19,11 @@ from typing import Any, cast
 
 import pytest
 
-import leckerli.server.api as api
 from leckerli import __version__
 from leckerli.activity import DISPENSE
 from leckerli.lib import motor
 from leckerli.settings import DESCRIPTIONS
-from tests.helpers import FakeJournal, FakeJpegSource, start_server, wait_until
+from tests.helpers import FakeJournal, FakeJpegSource, last_app, start_server, wait_until
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -544,7 +543,7 @@ def test_the_graph_is_turned_on_a_phone(page: Any, origin: str) -> None:
 
 
 def test_a_year_chosen_in_the_dropdown_is_kept_in_the_address(page: Any, origin: str) -> None:
-    api.Handler.activity.record(DISPENSE, at=datetime(2025, 6, 1, 12, tzinfo=UTC))
+    last_app().activity.record(DISPENSE, at=datetime(2025, 6, 1, 12, tzinfo=UTC))
     page.goto(f"{origin}/activity")
     summary = page.locator("#activity-summary")
     # The treat of June 2025 lies before the last year.

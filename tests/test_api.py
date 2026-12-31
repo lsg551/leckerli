@@ -19,7 +19,7 @@ import structlog
 import leckerli.server.api as api
 from leckerli import __version__
 from leckerli import logging as log_config
-from leckerli.activity import DISPENSE
+from leckerli.activity import DISPENSE, Activity
 from leckerli.lib.camera import FrameSource, Picamera2Source
 from leckerli.server.recorder import Reason
 from leckerli.settings import DESCRIPTIONS, SECTIONS, Settings
@@ -33,6 +33,7 @@ from tests.helpers import (
     FakeJpegSource,
     FakeSource,
     jpeg,
+    last_app,
     start_server,
     wait_until,
 )
@@ -595,7 +596,7 @@ def test_stalled_video_viewer_is_released(monkeypatch: pytest.MonkeyPatch, tmp_p
     """A viewer that stops reading must not keep the camera on forever."""
     monkeypatch.setattr(api.Handler, "timeout", 0.2)
     port = start_server(FakeSource(interval=0), tmp_path)
-    publisher = api.Handler.publisher
+    publisher = last_app().publisher
     assert publisher is not None
 
     stalled = socket.socket()
@@ -786,7 +787,7 @@ def test_the_page_changes_settings_with_a_form(tmp_path: Path) -> None:
         b"Restore defaults</button>"
         b'<button id="save" type="submit" form="settings-form" disabled>Save</button></div>'
     )
-    assert api.Handler.settings.current.jpeg_quality == 95
+    assert json.loads(request(port, "GET", "/api/settings")[2])["jpeg_quality"] == 95
 
 
 def test_the_page_restores_the_defaults(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -848,7 +849,9 @@ def test_another_website_may_not_change_the_device(
     assert request(port, "POST", "/api/dispense", headers={"Origin": "null"})[0] == 403
 
     assert calls == []
-    assert api.Handler.settings.current == Settings(camera_idle_timeout=0.2)
+    assert json.loads(request(port, "GET", "/api/settings")[2]) == dataclasses.asdict(
+        Settings(camera_idle_timeout=0.2)
+    )
 
 
 def test_a_refused_request_with_a_large_body_still_gets_its_answer(tmp_path: Path) -> None:
@@ -1105,7 +1108,7 @@ def test_a_dispense_uses_the_saved_settings(
 
 def test_a_saved_idle_timeout_reaches_the_camera_switch(tmp_path: Path) -> None:
     port = start_server(FakeSource(), tmp_path)
-    publisher = api.Handler.publisher
+    publisher = last_app().publisher
     assert publisher is not None
     assert publisher.idle_timeout == 0.2
 
@@ -1621,7 +1624,8 @@ def test_a_dispense_is_logged_for_the_activity_page(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setattr(api.motor, "rotate", lambda *args, **kwargs: None)
-    port = start_server(None, tmp_path)
+    activity = Activity(tmp_path / "activity.jsonl", tz=UTC)
+    port = start_server(None, tmp_path, activity=activity)
 
     request(port, "POST", "/api/dispense", headers=PAGE)
     request(port, "POST", "/api/dispense")
@@ -1632,7 +1636,7 @@ def test_a_dispense_is_logged_for_the_activity_page(
     status, content_type, body = request(port, "GET", "/api/activity")
     assert (status, content_type) == (200, "application/json")
     answer = json.loads(body)
-    today = api.Handler.activity.today()
+    today = activity.today()
     assert answer["days"][today.isoformat()] == 2
     assert (answer["total"], answer["all_time"], answer["today"]) == (2, 2, 2)
 
@@ -1646,8 +1650,9 @@ def test_a_dispense_is_logged_for_the_activity_page(
 
 
 def test_the_days_shown_depend_on_the_year_asked_for(tmp_path: Path) -> None:
-    port = start_server(None, tmp_path)
-    today = api.Handler.activity.today()
+    activity = Activity(tmp_path / "activity.jsonl", tz=UTC)
+    port = start_server(None, tmp_path, activity=activity)
+    today = activity.today()
     shown = {
         query: json.loads(request(port, "GET", f"/api/activity{query}")[2])["days"]
         for query in ("", "?year=2025", f"?year={today.year}")
@@ -1675,9 +1680,10 @@ def test_the_days_shown_depend_on_the_year_asked_for(tmp_path: Path) -> None:
 
 
 def test_the_activity_page_gets_the_graph_of_a_year(tmp_path: Path) -> None:
-    port = start_server(None, tmp_path)
-    api.Handler.activity.record(DISPENSE, at=datetime(2025, 6, 1, 12, tzinfo=UTC))
-    year = api.Handler.activity.today().year
+    activity = Activity(tmp_path / "activity.jsonl", tz=UTC)
+    port = start_server(None, tmp_path, activity=activity)
+    activity.record(DISPENSE, at=datetime(2025, 6, 1, 12, tzinfo=UTC))
+    year = activity.today().year
 
     status, content_type, body = request(port, "GET", "/api/activity?year=2025", headers=PAGE)
 

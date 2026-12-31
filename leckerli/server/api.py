@@ -54,23 +54,42 @@ _FRAME_PREFIX = b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
 _FRAME_SUFFIX = b"\r\n"
 
 
-class Handler(SimpleHTTPRequestHandler):
-    """Serve the video stream, the API and the static web UI."""
+@dataclasses.dataclass(frozen=True, slots=True)
+class App:
+    """What the handlers of one server work with; `create_server` builds it."""
 
-    publisher: StreamPublisher | None = None
-    # The recorder and the settings of the device; `create_server` set them.
-    recorder: Recorder
     settings: SettingsStore
+    publisher: StreamPublisher | None
+    recorder: Recorder
     # The log of what happened on the device, which `/api/activity` shows.
     activity: Activity
     # The log of the service in the journal of systemd, which `/api/log` lets
     # the owner download. None outside the service, whose log goes to the
-    # terminal; `create_server` sets it.
+    # terminal.
     journal: Journal | None
+
+
+class Handler(SimpleHTTPRequestHandler):
+    """Serve the video stream, the API and the static web UI."""
+
     # Ends a connection that stops taking data for this long. Without it a
     # viewer that stops reading (a phone leaving the Wi-Fi) keeps its thread
     # and its subscription alive, so the camera would never switch off.
     timeout = SOCKET_TIMEOUT_SECONDS
+
+    def __init__(
+        self,
+        request: socket.socket,
+        client_address: tuple[str, int],
+        server: HTTPServer,
+        *,
+        app: App,
+        directory: str | None = None,
+    ) -> None:
+        """Make a handler of the server with `app`; it handles its request at once."""
+        # The base class handles the request in its `__init__`, so the app is set first.
+        self.app = app
+        super().__init__(request, client_address, server, directory=directory)
 
     def _send(
         self,
@@ -127,7 +146,7 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _video_enabled(self) -> bool:
         """Tell whether the settings allow a live picture; they may change while a stream runs."""
-        return self.settings.current.video_enabled
+        return self.app.settings.current.video_enabled
 
     @override
     def log_message(self, format: str, *args: object) -> None:
@@ -220,7 +239,7 @@ class Handler(SimpleHTTPRequestHandler):
         self._dispatch("DELETE")
 
     def _stream_video(self) -> None:
-        publisher = self.publisher
+        publisher = self.app.publisher
         if not self._video_enabled():
             self._send_json({"error": "video is turned off"}, status=503)
             return
@@ -292,11 +311,13 @@ class Handler(SimpleHTTPRequestHandler):
         The page says nothing about a dispense that worked: its button said
         *Dispensing…* while it ran. A failed one gets its reason and its log.
         """
-        settings = self.settings.current
+        settings = self.app.settings.current
         # The recording starts before the servo, so that the clip holds the
         # dispense itself. It goes on after the answer, which tells the page so
         # (`_recording_now`).
-        self.recorder.start(Kind.DISPENSE, settings.dispense_duration + settings.recording_after)
+        self.app.recorder.start(
+            Kind.DISPENSE, settings.dispense_duration + settings.recording_after
+        )
         try:
             motor.rotate(
                 settings.dispense_speed,
@@ -319,11 +340,11 @@ class Handler(SimpleHTTPRequestHandler):
         # The event goes into the activity log, which says who asked for the
         # treat: the page, or a program that sends no header of htmx. A log
         # that cannot be written never fails the dispense (`Activity.record`).
-        self.activity.record(DISPENSE, by="page" if self._wants_html() else "program")
+        self.app.activity.record(DISPENSE, by="page" if self._wants_html() else "program")
         # A recording that runs updates the label and the button on the page,
         # out of band; otherwise the answer is empty, which clears the message
         # of an earlier failure.
-        state = self._recording_now()[0] if self.recorder.kind is not None else ""
+        state = self._recording_now()[0] if self.app.recorder.kind is not None else ""
         self._answer(state, {"status": "dispensed"})
 
     def _recording_now(self) -> tuple[str, Reason | None, Reason | None]:
@@ -336,7 +357,7 @@ class Handler(SimpleHTTPRequestHandler):
             The HTML for the page, then why a recording by hand and why a
             recording of a dispense cannot start; None when one can.
         """
-        recorder = self.recorder
+        recorder = self.app.recorder
         manual = recorder.blocked_by(Kind.MANUAL)
         automatic = recorder.blocked_by(Kind.DISPENSE)
         fragment = recording_html(recorder, manual=manual, expected=automatic is None)
@@ -354,7 +375,7 @@ class Handler(SimpleHTTPRequestHandler):
             error: Why the recording that was asked for did not start, if it
                 did not.
         """
-        recorder = self.recorder
+        recorder = self.app.recorder
         fragment, manual, automatic = self._recording_now()
         data: dict[str, object] = {
             "recording": recorder.kind,
@@ -376,8 +397,8 @@ class Handler(SimpleHTTPRequestHandler):
 
         The answer has status 409 when the recording cannot start, and says why.
         """
-        minutes = self.settings.current.recording_manual_minutes
-        reason = self.recorder.start(Kind.MANUAL, minutes * 60)
+        minutes = self.app.settings.current.recording_manual_minutes
+        reason = self.app.recorder.start(Kind.MANUAL, minutes * 60)
         self._recording_answer(status=200 if reason is None else 409, error=reason)
 
     def _stop_recording(self) -> None:
@@ -386,8 +407,8 @@ class Handler(SimpleHTTPRequestHandler):
         The answer waits until the recording has ended, so that it shows the
         state after it; the page would otherwise wait for the next check.
         """
-        self.recorder.stop()
-        self.recorder.wait(SOCKET_TIMEOUT_SECONDS)
+        self.app.recorder.stop()
+        self.app.recorder.wait(SOCKET_TIMEOUT_SECONDS)
         self._recording_answer()
 
     def _recording_id(self) -> str | None:
@@ -403,11 +424,14 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _list_recordings(self) -> None:
         """Answer the recordings and their status: the page for htmx, data for a program."""
-        settings = self.settings.current
-        recordings = self.recorder.recordings()
+        settings = self.app.settings.current
+        recordings = self.app.recorder.recordings()
         used = sum(recording.size for recording in recordings)
         limit = settings.recording_limit_mb * _MB
-        reasons = {self.recorder.blocked_by(Kind.DISPENSE), self.recorder.blocked_by(Kind.MANUAL)}
+        reasons = {
+            self.app.recorder.blocked_by(Kind.DISPENSE),
+            self.app.recorder.blocked_by(Kind.MANUAL),
+        }
         # A camera that is missing is said on the settings page, next to its
         # settings; here only what stops a recording now.
         full = Reason.FULL in reasons
@@ -503,7 +527,7 @@ class Handler(SimpleHTTPRequestHandler):
     def _delete_recording(self) -> None:
         """Remove a recording and answer the list that is left."""
         identifier = self._recording_id()
-        if identifier is None or not self.recorder.delete(identifier):
+        if identifier is None or not self.app.recorder.delete(identifier):
             self._answer("No such recording", {"error": "unknown recording"}, status=404)
             return
         self._list_recordings()
@@ -518,7 +542,7 @@ class Handler(SimpleHTTPRequestHandler):
             The file, or None when there is no such recording.
         """
         identifier = self._recording_id()
-        path = self.recorder.path(identifier, suffix) if identifier is not None else None
+        path = self.app.recorder.path(identifier, suffix) if identifier is not None else None
         if path is None or not path.is_file():
             self._refuse(404)
             return None
@@ -533,14 +557,14 @@ class Handler(SimpleHTTPRequestHandler):
         Returns:
             An HTML fragment for the page.
         """
-        settings = self.settings.current
+        settings = self.app.settings.current
         return settings_form(
-            settings, swapped=swapped, no_camera=not self.recorder.can_record
+            settings, swapped=swapped, no_camera=not self.app.recorder.can_record
         ) + settings_actions(settings)
 
     def _get_settings(self) -> None:
         """Answer the settings: the form and the buttons for the page, JSON otherwise."""
-        self._answer(self._settings_html(), dataclasses.asdict(self.settings.current))
+        self._answer(self._settings_html(), dataclasses.asdict(self.app.settings.current))
 
     def _put_settings(self) -> None:
         """Change the settings from the request body and answer like `_get_settings`."""
@@ -556,7 +580,7 @@ class Handler(SimpleHTTPRequestHandler):
 
         The server owns the defaults, so the request carries no values.
         """
-        current = self.settings.current
+        current = self.app.settings.current
         changes = {
             name: value
             for name, value in dataclasses.asdict(Settings()).items()
@@ -571,7 +595,7 @@ class Handler(SimpleHTTPRequestHandler):
             changes: The settings to change; see `Settings.replace`.
         """
         try:
-            settings = self.settings.update(changes)
+            settings = self.app.settings.update(changes)
         except ValueError as error:
             self._answer_invalid_settings(error)
             return
@@ -632,7 +656,7 @@ class Handler(SimpleHTTPRequestHandler):
         many in total on them and overall, and how many today. The page gets
         the graph; see `html.activity_html`.
         """
-        activity = self.activity
+        activity = self.app.activity
         try:
             year = self._year()
         except ValueError as error:
@@ -678,8 +702,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _system(self) -> None:
         """Answer what the System page shows: its groups for the page, data for a program."""
-        download = "/api/log" if self.journal is not None else None
-        group = logging_html(self.settings.current, download=download is not None)
+        download = "/api/log" if self.app.journal is not None else None
+        group = logging_html(self.app.settings.current, download=download is not None)
         self._answer(group, {"log": download})
 
     def _download_log(self) -> None:
@@ -693,7 +717,7 @@ class Handler(SimpleHTTPRequestHandler):
         except ValueError as error:
             self._send_json({"error": "invalid days", "detail": str(error)}, status=400)
             return
-        if self.journal is None:
+        if self.app.journal is None:
             self._send_json(
                 {
                     "error": "log unavailable",
@@ -703,7 +727,7 @@ class Handler(SimpleHTTPRequestHandler):
             )
             return
         try:
-            body = self.journal.read(days)
+            body = self.app.journal.read(days)
         except (OSError, RuntimeError) as error:
             log.warning("the log could not be read", error=str(error))
             self._send_json({"error": "log unavailable", "detail": str(error)}, status=503)
@@ -801,15 +825,19 @@ def create_server(
     if not www_dir.is_dir():
         raise ValueError("www_dir must be a directory")
 
-    Handler.settings = settings
-    Handler.publisher = publisher = (
+    publisher = (
         StreamPublisher(frame_source, idle_timeout=settings.current.camera_idle_timeout)
         if frame_source is not None
         else None
     )
-    Handler.recorder = recorder = Recorder(frame_source, publisher, recordings_dir)
-    Handler.activity = activity
-    Handler.journal = journal
+    recorder = Recorder(frame_source, publisher, recordings_dir)
+    app = App(
+        settings=settings,
+        publisher=publisher,
+        recorder=recorder,
+        activity=activity,
+        journal=journal,
+    )
 
     def apply(current: Settings) -> None:
         # A saved setting takes effect without a restart: how long the camera
@@ -846,5 +874,5 @@ def create_server(
     apply(settings.current)
     settings.on_change(apply)
 
-    handler = partial(Handler, directory=str(www_dir))
+    handler = partial(Handler, app=app, directory=str(www_dir))
     return cls((host, port), handler)
