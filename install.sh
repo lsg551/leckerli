@@ -113,18 +113,6 @@ if ! curl -fsSL --max-time 60 -o "$WORK/$WHEEL_NAME" "$WHEEL_URL"; then
   die "Could not download ${WHEEL_URL}."
 fi
 
-# ==================== Enable PWM ====================
-
-step "Enabling PWM"
-if ! grep -q 'dtoverlay=pwm-2chan' /boot/firmware/config.txt; then
-  # Load the overlay at every start of the Pi.
-  echo "dtoverlay=pwm-2chan" >>/boot/firmware/config.txt
-fi
-if [ ! -e /sys/class/pwm/pwmchip0 ]; then
-  # Load it now as well, so that no reboot is needed.
-  dtoverlay pwm-2chan
-fi
-
 # ==================== Install Leckerli ====================
 
 step "Installing python3-picamera2, python3-gpiozero and python3-venv"
