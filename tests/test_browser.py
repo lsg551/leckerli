@@ -9,6 +9,7 @@ scripts of the pages. These tests need Playwright and its Firefox
 from __future__ import annotations
 
 import calendar
+import dataclasses
 import json
 import time
 import urllib.request
@@ -22,7 +23,7 @@ import pytest
 from leckerli import __version__
 from leckerli.activity import DISPENSE
 from leckerli.lib import motor
-from leckerli.settings import DESCRIPTIONS
+from leckerli.settings import DESCRIPTIONS, Settings
 from tests.helpers import FakeJournal, FakeJpegSource, last_app, start_server, wait_until
 
 playwright = pytest.importorskip("playwright.sync_api")
@@ -392,6 +393,17 @@ def dispense(origin: str) -> None:
     urllib.request.urlopen(request).close()
 
 
+def change_settings(origin: str, **settings: object) -> None:
+    """Change settings through the API, as a program does."""
+    change = urllib.request.Request(
+        f"{origin}/api/settings",
+        data=json.dumps(settings).encode(),
+        headers={"Content-Type": "application/json"},
+        method="PUT",
+    )
+    urllib.request.urlopen(change).close()
+
+
 def test_the_logo_leads_to_the_activity_page_where_a_dispense_shows(page: Any, origin: str) -> None:
     page.click('a[aria-label="Activity"]')
     expect(page).to_have_url(f"{origin}/activity")
@@ -567,3 +579,132 @@ def test_a_year_chosen_in_the_dropdown_is_kept_in_the_address(page: Any, origin:
     page.reload()
     expect(summary).to_have_text("1 treat in 2025")
     expect(page.locator("#activity-year")).to_have_value("2025")
+
+
+def test_a_failed_dispense_says_why_and_keeps_its_log_folded(
+    page: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def boom(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("<pwm> is not enabled")
+
+    monkeypatch.setattr(motor, "rotate", boom)
+
+    page.click("#dispense-button")
+
+    # The reason is shown as text, so the name of the pin does not become markup.
+    message = page.locator("#message")
+    expect(message).to_contain_text("Dispensing failed: <pwm> is not enabled")
+    # The log is folded: nothing of it shows until it is opened.
+    log = page.locator("#message details")
+    expect(log).not_to_have_attribute("open", "")
+    expect(page.locator("#message pre")).to_be_hidden()
+    page.click("#message summary")
+    expect(page.locator("#message pre")).to_contain_text("RuntimeError: <pwm> is not enabled")
+
+
+def test_restore_defaults_asks_before_it_replaces_the_stored_values(
+    page: Any, origin: str, tmp_path: Path
+) -> None:
+    config = tmp_path / "config.json"
+    deletes: list[str] = []
+    page.on(
+        "request",
+        lambda request: deletes.append(request.url) if request.method == "DELETE" else None,
+    )
+    open_from_menu(page, "/settings")
+    restore = page.locator("#restore-defaults")
+    quality = page.locator('input[name="jpeg_quality"]')
+    # The settings of the test are not the defaults. The answer yes stores
+    # them, and the form shows them.
+    page.once("dialog", lambda dialog: dialog.accept())
+    restore.click()
+    assert wait_until(lambda: json.loads(config.read_text()) == dataclasses.asdict(Settings()))
+    expect(quality).to_have_value("90")
+    # Nothing to restore while the defaults are set.
+    expect(restore).to_be_disabled()
+
+    quality.fill("80")
+    page.click("#save")
+    expect(page.locator("#settings-message")).to_have_text("Settings saved")
+    expect(restore).to_be_enabled()
+
+    # htmx asks before it sends. The answer no leaves the values as they are:
+    # half a second after the click, the page has asked for nothing more.
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    before = len(deletes)
+    restore.click()
+    assert not wait_until(lambda: len(deletes) > before, timeout=0.5)
+    expect(quality).to_have_value("80")
+
+    # The answer yes stores the defaults again, and nothing is left to restore
+    # or to save.
+    page.once("dialog", lambda dialog: dialog.accept())
+    restore.click()
+    assert wait_until(lambda: json.loads(config.read_text())["jpeg_quality"] == 90)
+    expect(quality).to_have_value("90")
+    expect(restore).to_be_disabled()
+    expect(page.locator("#save")).to_be_disabled()
+    # Each answer yes sent a request; the answer no sent none.
+    assert deletes == [f"{origin}/api/settings"] * 2
+
+
+def test_the_record_button_hides_when_recordings_by_hand_are_turned_off(
+    page: Any, origin: str, tmp_path: Path
+) -> None:
+    change_settings(origin, recording_manual=False)
+    page.reload()
+    expect(page.locator("#record")).to_be_hidden()
+
+    # Turned off while a recording runs, the button stays, so that the
+    # recording can still be ended from the page.
+    change_settings(origin, recording_manual=True)
+    page.reload()
+    page.click("#record")
+    expect(page.locator("#recording")).to_be_visible()
+    change_settings(origin, recording_manual=False)
+    page.click("#record")
+
+    expect(page.locator("#recording")).to_be_hidden()
+    # The details of a recording are written when it is complete.
+    assert wait_until(lambda: bool(list((tmp_path / "recordings").glob("*.json"))))
+    # Ended: the button goes, as the switch says.
+    expect(page.locator("#record")).to_be_hidden()
+
+
+def test_the_label_hides_when_a_program_stopped_the_recording(page: Any, origin: str) -> None:
+    page.clock.install()
+    page.reload()
+    expect(page.locator("#record")).to_be_enabled()
+
+    page.click("#record")
+    expect(page.locator("#recording")).to_be_visible()
+
+    # A program ends the recording. The page is not told: the label asks the
+    # server again after ten seconds at the most.
+    request = urllib.request.Request(f"{origin}/api/recording", method="DELETE")
+    urllib.request.urlopen(request).close()
+    page.clock.run_for(11000)
+
+    expect(page.locator("#recording")).to_be_hidden()
+    expect(page.locator("#record")).to_be_enabled()
+
+
+def test_the_recordings_page_says_what_stops_a_recording(
+    page: Any, origin: str, tmp_path: Path
+) -> None:
+    change_settings(origin, recording_auto=False, recording_manual=False)
+    page.goto(f"{origin}/recordings")
+    # Nothing can be recorded: the page says so and shows the way to the settings.
+    expect(page.locator("#recordings-status a")).to_have_attribute("href", "/settings")
+
+    # The folder holds all it may: the page warns, and the note is gone.
+    change_settings(origin, recording_manual=True)
+    (tmp_path / "recordings" / "leckerli-0.1.0-20260101-000000-000000.mp4").write_bytes(
+        b"x" * 1_000_000
+    )
+    change_settings(origin, recording_limit_mb=1)
+    page.reload()
+
+    status = page.locator("#recordings-status")
+    expect(status).to_contain_text("The folder is full")
+    expect(status.locator("a")).to_have_count(0)
